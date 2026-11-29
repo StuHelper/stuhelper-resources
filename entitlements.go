@@ -173,15 +173,12 @@ func (s *Service) ListEntitled(ctx context.Context, p Principal, f Filter) (Page
 	if more {
 		records = records[:f.Limit]
 	}
-	for _, record := range records {
-		v, e := s.getRecordWithEntitlement(ctx, p, record, record.State == "unlisted")
-		if errors.Is(e, ErrNotFound) || denied(e) {
-			continue
+	if len(records) > 0 {
+		items, err := s.hydrateRecords(ctx, p, records, true)
+		if err != nil {
+			return Page{}, err
 		}
-		if e != nil {
-			return Page{}, e
-		}
-		out.Items = append(out.Items, v)
+		out.Items = items
 	}
 	if more {
 		out.NextCursor, e = encodeBrowseCursor(f, records[len(records)-1])

@@ -51,3 +51,23 @@ func (t *transaction) IsClosedOwner(p r.Principal) (bool, error) {
 	e := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT 1 FROM resources.closed_owners WHERE owner_key=$1)`, p.Key()).Scan(&closed)
 	return closed, safe(e)
 }
+
+func (t *transaction) ClosedOwners(keys []string) (map[string]bool, error) {
+	out := make(map[string]bool)
+	if len(keys) == 0 {
+		return out, nil
+	}
+	rows, e := t.tx.QueryContext(t.ctx, `SELECT owner_key FROM resources.closed_owners WHERE owner_key=ANY($1::text[])`, keys)
+	if e != nil {
+		return nil, safe(e)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key string
+		if e = rows.Scan(&key); e != nil {
+			return nil, safe(e)
+		}
+		out[key] = true
+	}
+	return out, safe(rows.Err())
+}

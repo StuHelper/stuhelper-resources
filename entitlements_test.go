@@ -412,3 +412,45 @@ func TestOwnEntitledResourceListRetainsUnlistedPurchasesAndHonorsRevocation(t *t
 		t.Fatalf("expired grant remained in entitled list: %+v %v", expiredGrant, err)
 	}
 }
+
+type countedListRepository struct {
+	r.Repository
+	transactions int
+}
+
+func (c *countedListRepository) Transaction(ctx context.Context, read func(r.Transaction) error) error {
+	c.transactions++
+	return c.Repository.Transaction(ctx, read)
+}
+func TestListsLoadVersionsRightsAndInstructorClosuresInBatches(t *testing.T) {
+	h := newFixture(t)
+	for _, id := range []string{"first", "second", "third"} {
+		item := h.publish(t, h.draft(t, "audit-"+id, "restricted"))
+		h.purchase(t, item.ID, "order-"+id, 1, false)
+	}
+	_, e := h.admin.Exec(`UPDATE resources.versions SET data=jsonb_set(data,'{Version,verified_instructor}','true')`)
+	must(t, e)
+	repo := &countedListRepository{Repository: h.repo}
+	svc, e := r.New(repo, r.Dependencies{Authority: h.auth, Catalog: h.catalog, Files: h.files, Moderation: h.moderation}, h.cfg)
+	must(t, e)
+	for _, entitled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("entitled=%t", entitled), func(t *testing.T) {
+			repo.transactions = 0
+			f := r.Filter{SchoolID: "school", Limit: 10}
+			var page r.Page
+			var err error
+			if entitled {
+				page, err = svc.ListEntitled(h.ctx, reader, f)
+			} else {
+				page, err = svc.List(h.ctx, reader, f, false, false)
+			}
+			must(t, err)
+			if len(page.Items) != 3 || !page.Items[0].Current.VerifiedInstructor || !page.Items[0].DownloadAllowed {
+				t.Fatal("missing instructor or purchase")
+			}
+			if repo.transactions > 2 {
+				t.Fatalf("three records used %d transactions", repo.transactions)
+			}
+		})
+	}
+}
