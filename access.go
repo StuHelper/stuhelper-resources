@@ -172,7 +172,7 @@ func (s *Service) Get(ctx context.Context, p Principal, id string) (Resource, er
 	if err != nil {
 		return Resource{}, err
 	}
-	return s.evaluatePreloadedRecord(ctx, p, r, activeV, proposalV, nil, false, true)
+	return s.evaluatePreloadedRecord(ctx, p, r, activeV, proposalV, nil, nil, false, true)
 }
 func populateAdminOperation(tx Transaction, r Record, out *Resource) error {
 	cleanup, err := tx.FailedReleaseJob(r.ID)
@@ -245,10 +245,10 @@ func (s *Service) getRecordWithEntitlement(ctx context.Context, p Principal, r R
 	if err != nil {
 		return Resource{}, err
 	}
-	return s.evaluatePreloadedRecord(ctx, p, r, activeV, proposalV, nil, entitledPurchaser, false)
+	return s.evaluatePreloadedRecord(ctx, p, r, activeV, proposalV, nil, nil, entitledPurchaser, false)
 }
 
-func (s *Service) evaluatePreloadedRecord(ctx context.Context, p Principal, r Record, activeV, proposalV *VersionRecord, facts *AccessFacts, entitledPurchaser, detail bool) (Resource, error) {
+func (s *Service) evaluatePreloadedRecord(ctx context.Context, p Principal, r Record, activeV, proposalV *VersionRecord, facts *AccessFacts, closedOwners map[string]bool, entitledPurchaser, detail bool) (Resource, error) {
 	var out Resource
 	var e error
 	isManager := false
@@ -282,14 +282,20 @@ func (s *Service) evaluatePreloadedRecord(ctx context.Context, p Principal, r Re
 		out.Proposal = &ver
 	}
 	needJob := isManager && (detail || out.Proposal != nil && (out.Proposal.State == "pending" || out.Proposal.State == "preparing"))
-	if hasInstructor(&out) || needJob {
+	if closedOwners != nil && closedOwners[r.Owner.Key()] {
+		clearInstructor(&out)
+	}
+	if (hasInstructor(&out) && closedOwners == nil) || needJob {
 		if err := s.repo.Transaction(ctx, func(tx Transaction) error {
 			if needJob {
 				if err := populateAdminOperation(tx, r, &out); err != nil {
 					return err
 				}
 			}
-			return redactClosedInstructor(tx, r.Owner, &out)
+			if closedOwners == nil {
+				return redactClosedInstructor(tx, r.Owner, &out)
+			}
+			return nil
 		}); err != nil {
 			return Resource{}, err
 		}
@@ -429,7 +435,7 @@ func (s *Service) List(ctx context.Context, p Principal, f Filter, mine, admin b
 		records = records[:f.Limit]
 	}
 	if len(records) > 0 {
-		items, err := s.hydrateRecords(ctx, p, records)
+		items, err := s.hydrateRecords(ctx, p, records, false)
 		if err != nil {
 			return Page{}, err
 		}
@@ -444,8 +450,9 @@ func (s *Service) List(ctx context.Context, p Principal, f Filter, mine, admin b
 	return out, nil
 }
 
-func (s *Service) hydrateRecords(ctx context.Context, p Principal, records []Record) ([]Resource, error) {
+func (s *Service) hydrateRecords(ctx context.Context, p Principal, records []Record, entitled bool) ([]Resource, error) {
 	var versions map[string]VersionRecord
+	var closedOwners map[string]bool
 	var factsMap map[string]AccessFacts
 	batched := false
 	err := s.repo.Transaction(ctx, func(tx Transaction) error {
@@ -468,6 +475,24 @@ func (s *Service) hydrateRecords(ctx context.Context, p Principal, records []Rec
 		versions, e = port.VersionsByIDs(verIDs)
 		if e != nil {
 			return e
+		}
+		if reader, ok := tx.(interface {
+			ClosedOwners([]string) (map[string]bool, error)
+		}); ok {
+			owners := map[string]bool{}
+			for _, record := range records {
+				if versions[record.ActiveID].Version.VerifiedInstructor || versions[record.ProposalID].Version.VerifiedInstructor {
+					owners[record.Owner.Key()] = true
+				}
+			}
+			keys := make([]string, 0, len(owners))
+			for key := range owners {
+				keys = append(keys, key)
+			}
+			closedOwners, e = reader.ClosedOwners(keys)
+			if e != nil {
+				return e
+			}
 		}
 		if p.Valid() {
 			targets := make([]AccessFactTarget, 0, len(records))
@@ -500,17 +525,21 @@ func (s *Service) hydrateRecords(ctx context.Context, p Principal, records []Rec
 		return nil, err
 	}
 	out := make([]Resource, 0, len(records))
+recordsLoop:
 	for _, record := range records {
 		var v Resource
 		var e error
 		if !batched {
-			v, e = s.getRecord(ctx, p, record)
+			v, e = s.getRecordWithEntitlement(ctx, p, record, entitled && record.State == "unlisted")
 		} else {
 			var activePtr, proposalPtr *VersionRecord
 			var factsPtr *AccessFacts
 			if record.ActiveID != "" {
 				av, ok := versions[record.ActiveID]
 				if !ok {
+					if entitled {
+						continue recordsLoop
+					}
 					return nil, ErrNotFound
 				}
 				activePtr = &av
@@ -520,11 +549,14 @@ func (s *Service) hydrateRecords(ctx context.Context, p Principal, records []Rec
 			if record.ProposalID != "" {
 				pv, ok := versions[record.ProposalID]
 				if !ok {
+					if entitled {
+						continue recordsLoop
+					}
 					return nil, ErrNotFound
 				}
 				proposalPtr = &pv
 			}
-			v, e = s.evaluatePreloadedRecord(ctx, p, record, activePtr, proposalPtr, factsPtr, false, false)
+			v, e = s.evaluatePreloadedRecord(ctx, p, record, activePtr, proposalPtr, factsPtr, closedOwners, entitled && record.State == "unlisted" && factsMap[record.ID].Purchased, false)
 		}
 		if errors.Is(e, ErrNotFound) || denied(e) {
 			continue
