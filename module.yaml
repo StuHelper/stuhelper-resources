@@ -164,6 +164,7 @@ scenario_tests:
     - admin_ops_test.go#TestManagedResourceStateFailedJobFiltersCoverageListAndCourseDirectoryTree
   RES-19:
     - entitlements_test.go#TestOwnEntitledResourceListRetainsUnlistedPurchasesAndHonorsRevocation
+    - entitlements_test.go#TestListsLoadVersionsRightsAndInstructorClosuresInBatches
   RES-UI-01:
     - ui_backend_test.go#TestUIResourceVisibleCountsNewestTypesAndOwnerSummary
   RES-UI-02:
