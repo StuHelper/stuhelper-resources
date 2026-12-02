@@ -483,7 +483,11 @@ func TestDirectoryPackagesOmitUnauthorizedAndRecheckRights(t *testing.T) {
 		t.Fatal(e)
 	}
 	ids := []string{}
-	for n, access := range []string{"public", "public", "restricted"} {
+	for n := range 2 + h.cfg.MaxPackageFiles*h.cfg.MaxPackageParts {
+		access := "restricted"
+		if n < 2 {
+			access = "public"
+		}
 		r := h.draft(t, fmt.Sprintf("dir-%d", n), access)
 		meta := r.Proposal.Metadata
 		meta.DirectoryID = "child"
@@ -504,8 +508,13 @@ func TestDirectoryPackagesOmitUnauthorizedAndRecheckRights(t *testing.T) {
 	}
 	var output bytes.Buffer
 	must(t, h.s.DownloadPackage(h.ctx, reader, bundle.ID, 1, &output))
-	if strings.Contains(output.String(), ids[2]) {
-		t.Fatal("unauthorized resource included")
+	for _, id := range ids[2:] {
+		if strings.Contains(output.String(), id) {
+			t.Fatal("unauthorized resource included", id)
+		}
+	}
+	if _, e = h.s.CreatePackage(h.ctx, manager, "larger-package", resources.PackageRequest{DirectoryID: "root"}); !errors.Is(e, resources.ErrCapacity) {
+		t.Fatal("the accessible files exceed the part limit", e)
 	}
 	h.auth.set(reader.Key()+":download.public", true)
 	if _, e = h.s.GetPackage(h.ctx, reader, bundle.ID); !errors.Is(e, resources.ErrDenied) {
