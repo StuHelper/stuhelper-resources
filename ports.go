@@ -77,12 +77,13 @@ func (s *Service) AuthorizeFile(ctx context.Context, p Principal, b FileBinding,
 	if e != nil {
 		return e
 	}
-	if v.Version.File == nil || v.Version.File.VersionID != mediaVersionID {
+	if _, ok := v.Version.Attachment(mediaVersionID); !ok {
 		return ErrDenied
 	}
+	ref := v.referenceFor(mediaVersionID)
 	switch action {
 	case "download":
-		if b.ReferenceID == "" || b.ReferenceID != v.ReferenceID {
+		if b.ReferenceID == "" || b.ReferenceID != ref {
 			return ErrDenied
 		}
 		_, err := s.access(ctx, p, r, v, nil)
@@ -91,7 +92,8 @@ func (s *Service) AuthorizeFile(ctx context.Context, p Principal, b FileBinding,
 		if e = s.auth(ctx, p, "media.publish", r.SchoolID); e != nil {
 			return e
 		}
-		if !publicationCurrent(r, v, b.PublicationID) {
+		jobID := publicationJobID(r.ID, v)
+		if !publicationCurrent(r, v, jobID) || b.PublicationID != fileOperationID(jobID, v.Version, mediaVersionID) {
 			return ErrDenied
 		}
 		return s.repo.Transaction(ctx, func(tx Transaction) error { _, e := currentCategory(tx, v.Version.Metadata); return e })
@@ -99,7 +101,7 @@ func (s *Service) AuthorizeFile(ctx context.Context, p Principal, b FileBinding,
 		if e = s.auth(ctx, p, "media.release", r.SchoolID); e != nil {
 			return e
 		}
-		if b.ReferenceID == "" || (v.ReferenceID == b.ReferenceID && (r.ActiveID == versionID || (r.ProposalID == versionID && r.State != "blocked" && v.Version.State == "preparing"))) {
+		if b.ReferenceID == "" || (ref == b.ReferenceID && (r.ActiveID == versionID || (r.ProposalID == versionID && r.State != "blocked" && v.Version.State == "preparing"))) {
 			return ErrDenied
 		}
 		return nil
@@ -128,18 +130,37 @@ func (s *Service) ReviewResource(ctx context.Context, p Principal, versionID str
 	return out, e
 }
 func (s *Service) DownloadReviewFile(ctx context.Context, p Principal, versionID string, w io.Writer) error {
-	if _, e := s.InspectReview(ctx, p, versionID); e != nil {
-		return e
+	return s.StreamReviewFile(ctx, p, versionID, "", func(File) (io.Writer, error) { return w, nil })
+}
+
+func (s *Service) StreamReviewFile(ctx context.Context, p Principal, versionID, fileID string, open func(File) (io.Writer, error)) error {
+	if !optionalID(fileID) {
+		return ErrInput
 	}
-	v, e := s.version(ctx, versionID)
-	if e != nil {
-		return e
+	entry, err := s.ReviewResource(ctx, p, versionID)
+	if err != nil {
+		return err
 	}
-	if v.Version.File == nil {
+	if entry.State == "blocked" {
+		return ErrDenied
+	}
+	version := entry.Proposal
+	if version == nil || version.ID != versionID {
+		version = entry.Current
+	}
+	if version == nil || version.ID != versionID {
 		return ErrNotFound
 	}
+	file, ok := version.Attachment(fileID)
+	if !ok {
+		return ErrNotFound
+	}
+	w, err := open(file)
+	if err != nil {
+		return err
+	}
 	return s.withStreamIdleTimeout(ctx, w, func(streamCtx context.Context, out io.Writer) error {
-		return s.deps.Files.ReviewDownload(streamCtx, p, versionID, v.Version.File.VersionID, out)
+		return s.deps.Files.ReviewDownload(streamCtx, p, versionID, file.VersionID, out)
 	})
 }
 

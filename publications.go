@@ -283,7 +283,7 @@ func (s *Service) validateManagedReview(ctx context.Context, tx Transaction, r R
 		return err
 	}
 	published := active.Version
-	if published.State != "published" || published.File == nil || *published.File != *draft.Version.File ||
+	if published.State != "published" || !slices.Equal(published.attachments(), draft.Version.attachments()) ||
 		published.Metadata.Access != draft.Version.Metadata.Access || !sameOriginLicense(origin, published.Metadata.Origin) {
 		return failure
 	}
@@ -445,8 +445,9 @@ func (s *Service) UpdateDraft(ctx context.Context, p Principal, id, key string, 
 			proposal = VersionRecord{ResourceID: id, Version: Version{ID: newID(), Number: latest.NextVersion, State: "draft", CreatedAt: s.now()}}
 			latest.NextVersion++
 			if previous.Version.File != nil {
-				proposal.Version.File = previous.Version.File
+				proposal.Version.setAttachments(previous.Version.attachments())
 				proposal.FileOwner = previous.FileOwner
+				proposal.RetainAttachments = previous.RetainAttachments || previous.Version.State == "preparing"
 				proposal.Version.Metadata.Access = previous.Version.Metadata.Access
 			}
 			if proposal.Version.File == nil && latest.ActiveID != "" && (ownerWrite || previous.Version.ID == "") {
@@ -454,18 +455,20 @@ func (s *Service) UpdateDraft(ctx context.Context, p Principal, id, key string, 
 				if e != nil {
 					return nil, e
 				}
-				proposal.Version.File = old.Version.File
+				proposal.Version.setAttachments(old.Version.attachments())
 				proposal.FileOwner = old.FileOwner
 				proposal.Version.Metadata.Access = old.Version.Metadata.Access
 			}
 		}
 		// A differently protected publication needs a file from the matching media profile.
 		if proposal.Version.Metadata.Access != "" && proposal.Version.Metadata.Access != in.Metadata.Access {
-			proposal.Version.File = nil
+			proposal.Version.setAttachments(nil)
 			proposal.FileOwner = Principal{}
 		}
 		if attached != nil {
-			proposal.Version.File = &attached.File
+			if e = proposal.Version.setPrimaryFile(attached.File); e != nil {
+				return nil, e
+			}
 			proposal.FileOwner = attached.Owner
 		}
 		proposal.Version.Metadata = metadata
@@ -551,7 +554,9 @@ func (s *Service) AttachFile(ctx context.Context, p Principal, id, key string, i
 		if e != nil {
 			return nil, e
 		}
-		v.Version.File = &file.File
+		if e = v.Version.setPrimaryFile(file.File); e != nil {
+			return nil, e
+		}
 		v.FileOwner = file.Owner
 		r.Revision++
 		if e = tx.SaveVersion(v); e != nil {
@@ -781,14 +786,16 @@ func (s *Service) WithdrawProposal(ctx context.Context, p Principal, id, key str
 			return nil, e
 		}
 		draft := VersionRecord{
-			ResourceID: id,
-			FileOwner:  previous.FileOwner,
+			ResourceID:        id,
+			FileOwner:         previous.FileOwner,
+			RetainAttachments: previous.RetainAttachments,
 			Version: Version{
 				ID:        newID(),
 				Number:    latest.NextVersion,
 				Metadata:  previous.Version.Metadata,
 				Category:  previous.Version.Category,
 				File:      previous.Version.File,
+				Files:     previous.Version.Files,
 				State:     "draft",
 				CreatedAt: s.now(),
 			},
@@ -812,6 +819,11 @@ func (s *Service) supersedeProposal(tx Transaction, resource Record, version Ver
 			return err
 		}
 	}
+	if version.Version.State == "preparing" && version.Version.File != nil {
+		if err := s.queue(tx, "retire_publication", resource.ID, version.Version.ID, publicationJobID(resource.ID, version), ""); err != nil {
+			return err
+		}
+	}
 	version.Version.State = "superseded"
 	if version.PublicationOutcome == publicationPending {
 		version.PublicationOutcome = publicationFailed
@@ -819,7 +831,7 @@ func (s *Service) supersedeProposal(tx Transaction, resource Record, version Ver
 	if err := tx.SaveVersion(version); err != nil {
 		return err
 	}
-	return s.releaseVersionRefs(tx, resource.ID, &version, "")
+	return s.releaseVersionRefs(tx, resource.ID, &version, nil)
 }
 
 func (s *Service) DeleteDraft(ctx context.Context, p Principal, id, key string, revision int64) (DeleteReceipt, error) {

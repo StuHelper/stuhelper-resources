@@ -138,6 +138,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/resources/items/{id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 直接添加、移除或替换资料文件
+         * @description 本人按当前资料修订提交完整的有序附件清单，沿用资料信息。可同时重新送审。已发布文件在新版本发布前继续可用。
+         */
+        put: operations["setResourceFiles"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/resources/items/{id}/submit": {
         parameters: {
             query?: never;
@@ -804,6 +824,8 @@ export interface components {
             metadata: components["schemas"]["Metadata"];
             category: components["schemas"]["Category"];
             file?: components["schemas"]["File"];
+            /** @description Ordered attachments when a version contains multiple files. The first attachment is also returned in file. */
+            files?: components["schemas"]["File"][];
             /** @enum {string} */
             state: "draft" | "pending" | "rejected" | "approved" | "preparing" | "published" | "superseded" | "blocked";
             /** Format: date-time */
@@ -983,6 +1005,8 @@ export interface components {
             /** @description Resources supports purchase delivery. Backend must also check billing availability and merge prices. */
             purchase_available: boolean;
             upload_profiles: components["schemas"]["UploadProfile"][];
+            /** @description Maximum attachments on one resource version. Returned for attachment-aware clients. */
+            max_resource_files?: number;
         };
         UploadProfile: {
             school_id: string;
@@ -1067,6 +1091,13 @@ export interface components {
         ViolationCategory: "illegal_content" | "pornography" | "gambling_drugs" | "fraud" | "violence_threat" | "minors_harm" | "personal_attack" | "harassment_discrimination" | "defamation_rumor" | "privacy_leak" | "impersonation" | "copyright" | "other_ip" | "academic_integrity" | "leaked_exam" | "fake_review" | "wrong_teacher" | "wrong_info" | "spam" | "malware" | "duplicate" | "low_quality" | "author_update" | "other";
         OwnReviewReference: {
             resource_id: string;
+        };
+        FileSet: {
+            /** Format: int64 */
+            revision: number;
+            media_version_ids: string[];
+            /** @description Submit the updated attachments for review in the same transaction. */
+            submit?: boolean;
         };
     };
     responses: never;
@@ -1902,6 +1933,97 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["FileLink"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not permitted */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Revision, policy or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Configured resource limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Dependency unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    setResourceFiles: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileSet"];
             };
         };
         responses: {
@@ -2892,7 +3014,10 @@ export interface operations {
     };
     DownloadResource: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Select one attachment in the authorized version. Defaults to its first attachment. */
+                file_version_id?: string;
+            };
             header?: {
                 "If-None-Match"?: string;
                 "If-Range"?: string;
@@ -3716,6 +3841,8 @@ export interface operations {
             query?: {
                 /** @description Use 1 for an inline PDF or raster preview. Other files are available as attachments. */
                 preview?: "1";
+                /** @description Select one attachment in the authorized version. Defaults to its first attachment. */
+                file_version_id?: string;
             };
             header?: never;
             path: {
@@ -3883,7 +4010,10 @@ export interface operations {
     };
     PreviewResource: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Select one attachment in the authorized version. Defaults to its first attachment. */
+                file_version_id?: string;
+            };
             header?: {
                 "If-None-Match"?: string;
                 "If-Range"?: string;

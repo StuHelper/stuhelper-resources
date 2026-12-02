@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 )
 
 func (s *Service) PutDirectory(ctx context.Context, p Principal, id, key string, in DirectoryWrite) (Directory, error) {
@@ -419,24 +420,26 @@ func (s *Service) CreatePackage(ctx context.Context, p Principal, key string, in
 			}
 			return out, e
 		}
-		file := selections[id].Selection
-		if schoolID := selections[id].schoolID; schoolID != "" {
+		selection := selections[id]
+		if schoolID := selection.schoolID; schoolID != "" {
 			schools[schoolID] = true
 		}
-		if file.File.Size > s.cfg.MaxPackageBytes {
-			return out, ErrCapacity
-		}
-		if len(parts) == 0 || len(parts[len(parts)-1].Files) >= s.cfg.MaxPackageFiles || parts[len(parts)-1].Bytes+file.File.Size > s.cfg.MaxPackageBytes {
-			if len(parts) >= s.cfg.MaxPackageParts {
+		for _, file := range selection.files {
+			if file.File.Size > s.cfg.MaxPackageBytes {
 				return out, ErrCapacity
 			}
-			parts = append(parts, PackagePart{Number: len(parts) + 1, Files: []File{}})
-			selected = append(selected, []Selection{})
+			if len(parts) == 0 || len(parts[len(parts)-1].Files) >= s.cfg.MaxPackageFiles || parts[len(parts)-1].Bytes+file.File.Size > s.cfg.MaxPackageBytes {
+				if len(parts) >= s.cfg.MaxPackageParts {
+					return out, ErrCapacity
+				}
+				parts = append(parts, PackagePart{Number: len(parts) + 1, Files: []File{}})
+				selected = append(selected, []Selection{})
+			}
+			n := len(parts) - 1
+			parts[n].Files = append(parts[n].Files, file.File)
+			parts[n].Bytes += file.File.Size
+			selected[n] = append(selected[n], file)
 		}
-		n := len(parts) - 1
-		parts[n].Files = append(parts[n].Files, file.File)
-		parts[n].Bytes += file.File.Size
-		selected[n] = append(selected[n], file)
 	}
 	if len(parts) == 0 {
 		return out, ErrNotFound
@@ -486,8 +489,7 @@ func (s *Service) verifyPackageSelections(ctx context.Context, p Principal, grou
 			if e := itemErrs[old.ResourceID]; e != nil {
 				return e
 			}
-			current := selections[old.ResourceID]
-			if current.VersionID != old.VersionID || current.ReferenceID != old.ReferenceID {
+			if !slices.Contains(selections[old.ResourceID].files, old) {
 				return ErrConflict
 			}
 		}

@@ -575,8 +575,23 @@ recordsLoop:
 }
 
 type schoolSelection struct {
-	Selection
+	files    []Selection
 	schoolID string
+}
+
+func (v VersionRecord) selections(resourceID string) ([]Selection, error) {
+	out := make([]Selection, 0, len(v.Version.attachments()))
+	for _, file := range v.Version.attachments() {
+		ref := v.referenceFor(file.VersionID)
+		if ref == "" {
+			return nil, ErrUnavailable
+		}
+		out = append(out, Selection{ResourceID: resourceID, VersionID: v.Version.ID, ReferenceID: ref, File: file})
+	}
+	if len(out) == 0 {
+		return nil, ErrUnavailable
+	}
+	return out, nil
 }
 
 func (s *Service) selectBatch(ctx context.Context, p Principal, ids []string) (map[string]schoolSelection, map[string]error, error) {
@@ -643,11 +658,11 @@ func (s *Service) selectBatch(ctx context.Context, p Principal, ids []string) (m
 		}
 		for _, id := range chunk {
 			if !batched {
-				sel, school, e := s.selectionWithSchool(ctx, p, id, true)
+				sel, e := s.selectionWithSchool(ctx, p, id, true)
 				if e != nil {
 					itemErrs[id] = e
 				} else {
-					selections[id] = schoolSelection{Selection: sel, schoolID: school}
+					selections[id] = sel
 				}
 				continue
 			}
@@ -674,24 +689,28 @@ func (s *Service) selectBatch(ctx context.Context, p Principal, ids []string) (m
 				itemErrs[id] = e
 				continue
 			}
-			if ver.Version.File == nil {
-				itemErrs[id] = ErrUnavailable
+			files, e := ver.selections(rec.ID)
+			if e != nil {
+				itemErrs[id] = e
 				continue
 			}
-			selections[id] = schoolSelection{Selection: Selection{ResourceID: rec.ID, VersionID: ver.Version.ID, ReferenceID: ver.ReferenceID, File: *ver.Version.File}, schoolID: rec.SchoolID}
+			selections[id] = schoolSelection{files: files, schoolID: rec.SchoolID}
 		}
 	}
 	return selections, itemErrs, nil
 }
 
 func (s *Service) selection(ctx context.Context, p Principal, id string) (Selection, error) {
-	sel, _, err := s.selectionWithSchool(ctx, p, id, false)
-	return sel, err
+	sel, err := s.selectionWithSchool(ctx, p, id, false)
+	if err != nil {
+		return Selection{}, err
+	}
+	return sel.files[0], nil
 }
-func (s *Service) selectionWithSchool(ctx context.Context, p Principal, id string, forPackage bool) (Selection, string, error) {
-	var out Selection
+func (s *Service) selectionWithSchool(ctx context.Context, p Principal, id string, forPackage bool) (schoolSelection, error) {
+	var out schoolSelection
 	if !validID(id) {
-		return out, "", ErrInput
+		return out, ErrInput
 	}
 	var r Record
 	var v VersionRecord
@@ -711,23 +730,21 @@ func (s *Service) selectionWithSchool(ctx context.Context, p Principal, id strin
 		return nil
 	})
 	if err != nil {
-		return out, "", err
+		return out, err
 	}
 	if forPackage {
 		if e := s.auth(ctx, p, "package", r.SchoolID); e != nil {
-			return out, "", e
+			return out, e
 		}
 	}
 	if r.ActiveID == "" {
-		return out, "", ErrDenied
+		return out, ErrDenied
 	}
 	if _, e := s.access(ctx, p, r, v, nil); e != nil {
-		return out, "", e
+		return out, e
 	}
-	if v.Version.File == nil {
-		return out, "", ErrUnavailable
-	}
-	return Selection{ResourceID: r.ID, VersionID: v.Version.ID, ReferenceID: v.ReferenceID, File: *v.Version.File}, r.SchoolID, nil
+	files, err := v.selections(r.ID)
+	return schoolSelection{files: files, schoolID: r.SchoolID}, err
 }
 
 var errRangeStop = errors.New("range_complete")
@@ -787,7 +804,13 @@ func (s *Service) StreamDownload(ctx context.Context, p Principal, id string, op
 // StreamDownloadRange authorizes one selection and uses it for both response
 // metadata and transfer. A nil writer completes a conditional request.
 func (s *Service) StreamDownloadRange(ctx context.Context, p Principal, id string, open func(File) (io.Writer, *ByteRange)) error {
-	if !validID(id) {
+	return s.StreamFileRange(ctx, p, id, "", open)
+}
+
+// StreamFileRange selects an attachment after checking access to the current
+// publication. An empty file ID preserves the first-file response.
+func (s *Service) StreamFileRange(ctx context.Context, p Principal, id, fileID string, open func(File) (io.Writer, *ByteRange)) error {
+	if !validID(id) || !optionalID(fileID) {
 		return ErrInput
 	}
 	s = s.withRequestAuthority()
@@ -840,16 +863,23 @@ func (s *Service) StreamDownloadRange(ctx context.Context, p Principal, id strin
 		}
 		return e
 	}
-	f := *activeV.Version.File
+	f, ok := activeV.Version.Attachment(fileID)
+	if !ok {
+		return ErrNotFound
+	}
+	ref := activeV.referenceFor(f.VersionID)
+	if ref == "" {
+		return ErrUnavailable
+	}
 	w, br := open(f)
 	if w == nil {
 		return nil
 	}
 	if br != nil {
-		return s.transferRange(ctx, p, activeV.ReferenceID, f.Size, *br, w)
+		return s.transferRange(ctx, p, ref, f.Size, *br, w)
 	}
 	return s.withStreamIdleTimeout(ctx, w, func(work context.Context, out io.Writer) error {
-		return s.deps.Files.Download(work, p, activeV.ReferenceID, out)
+		return s.deps.Files.Download(work, p, ref, out)
 	})
 }
 

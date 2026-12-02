@@ -75,7 +75,10 @@ func resourceBrowseBase(f r.Filter, projection string) (string, []any) {
 		conditions = append(conditions, "(strpos(lower(v.data->'Version'->'metadata'->>'title'),lower("+p+"))>0 OR strpos(lower(v.data->'Version'->'metadata'->>'description'),lower("+p+"))>0)")
 	}
 	if f.FileType != "" {
-		conditions = append(conditions, `lower(substring(v.data->'Version'->'file'->>'filename' from '\.([^.]+)$'))=`+bind(f.FileType))
+		param := bind(f.FileType)
+		conditions = append(conditions, `(lower(substring(v.data->'Version'->'file'->>'filename' from '\.([^.]+)$'))=`+param+`
+			OR EXISTS (SELECT FROM jsonb_array_elements(v.data->'Version'->'files') f
+				WHERE lower(substring(f->>'filename' from '\.([^.]+)$'))=`+param+`))`)
 	}
 	if len(f.Attributes) > 0 {
 		attrs, _ := json.Marshal(f.Attributes) // Value only contains JSON-native fields.
@@ -189,15 +192,21 @@ func (t *transaction) DuplicateResources(school string, courseIDs []string, sha2
  'title', v.data->'Version'->'metadata'->>'title',
  'category_id', v.data->'Version'->'metadata'->>'category_id',
  'access', v.data->'Version'->'metadata'->>'access',
- 'filename', v.data->'Version'->'file'->>'filename',
- 'size', (v.data->'Version'->'file'->>'size')::bigint,
+ 'filename', matched.file->>'filename',
+ 'size', (matched.file->>'size')::bigint,
  'owned', r.owner_key=$4,
  'created_at', (v.data->'Version'->>'created_at')::timestamptz
 ) FROM resources.records r JOIN resources.versions v ON v.id=r.active_id
+ CROSS JOIN LATERAL (
+   SELECT file FROM jsonb_array_elements(COALESCE(v.data->'Version'->'files', jsonb_build_array(v.data->'Version'->'file')))
+     WITH ORDINALITY AS attachment(file, position)
+   WHERE file->>'sha256'=$2 ORDER BY position LIMIT 1
+ ) matched
  WHERE r.school_id=$1 AND r.state='published'
  AND v.data->'Version'->>'state'='published'
  AND v.data->'Version'->'metadata'->'associations'->>'school_id'=$1
- AND v.data->'Version'->'file'->>'sha256'=$2
+ AND (v.data->'Version'->'file'->>'sha256'=$2
+      OR v.data->'Version'->'files' @> jsonb_build_array(jsonb_build_object('sha256',$2::text)))
  AND v.data->'Version'->'metadata'->'associations'->>'course_id'=ANY($3::text[])
  ORDER BY (v.data->'Version'->>'created_at')::timestamptz DESC, r.id COLLATE "C" DESC LIMIT $5`, school, sha256, courseIDs, ownerKey, limit)
 }

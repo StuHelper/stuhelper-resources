@@ -34,7 +34,7 @@ func (s *Service) changeState(tx Transaction, r *Record, state string) error {
 		if err := tx.SaveVersion(v); err != nil {
 			return err
 		}
-		return s.releaseVersionRefs(tx, r.ID, &v, "")
+		return s.releaseVersionRefs(tx, r.ID, &v, nil)
 	}
 	if v.RestoreRevision == 0 {
 		v.RestoreRevision = r.Revision + 1
@@ -105,6 +105,13 @@ func (s *Service) RetainsSource(ctx context.Context, p Principal, mediaVersionID
 
 func publicationCurrent(r Record, v VersionRecord, jobID string) bool {
 	return r.State != "blocked" && r.ProposalID == v.Version.ID && v.Version.State == "preparing" && jobID == publicationJobID(r.ID, v)
+}
+
+func fileOperationID(operationID string, version Version, fileID string) string {
+	if len(version.Files) == 0 {
+		return operationID
+	}
+	return hash([]string{operationID, fileID})
 }
 
 // Keep the revision first delivered to moderation even when the network loses
