@@ -1027,40 +1027,19 @@ func (s *Service) CreateRequest(ctx context.Context, p Principal, id, key string
 	if in.Kind != "withdrawal" && in.Kind != "appeal" && in.Kind != "complaint" {
 		return out, ErrInput
 	}
-	if in.Category != "" && (in.Kind != "complaint" || !sdk.ViolationCategory(in.Category).Valid() || strings.TrimSpace(in.Contact) == "") {
-		return out, ErrInput
-	}
-	if in.Kind == "complaint" && (in.Contact == "" || len(in.Evidence) == 0) {
+	complaint := in.Kind == "complaint"
+	if complaint && (!sdk.ViolationCategory(in.Category).Valid() || strings.TrimSpace(in.Contact) == "" || len(in.Evidence) == 0) || !complaint && in.Category != "" {
 		return out, ErrInput
 	}
 	r, e := s.record(ctx, id)
 	if e != nil {
 		return out, e
 	}
-	if (in.Kind == "withdrawal" || in.Kind == "appeal") && r.Owner != p {
+	if !complaint && r.Owner != p {
 		return out, ErrDenied
 	}
-	if in.Kind == "complaint" && in.Category == "" {
-		// An unclassified request can only replay an already accepted receipt.
-		if e = s.auth(ctx, p, "request", r.SchoolID); e != nil {
-			return out, e
-		}
-		if replayed, e := s.precheckReplay(ctx, p, "request", id, key, in, &out); e != nil || replayed {
-			return out, e
-		}
-		return out, ErrInput
-	}
-	// Title disclosure is fixed at submission. A later qualification change or
-	// idempotent retry cannot add a title to a receipt created without admission.
-	discoverOK := false
-	if !(in.Kind != "complaint" && r.Owner == p) {
-		discoverOK = s.auth(ctx, p, "discover", r.SchoolID) == nil
-	}
-	if err := ctx.Err(); err != nil {
-		return out, err
-	}
 	e = s.mutationWithBudget(ctx, p, "request", r.SchoolID, key, id, in, &mutationBudget{addJob: true}, func(tx Transaction) (any, error) {
-		if in.Kind == "complaint" {
+		if complaint {
 			limiter, ok := tx.(interface{ LimitSubmission(string, time.Time) error })
 			if !ok {
 				return nil, ErrUnavailable
@@ -1076,7 +1055,7 @@ func (s *Service) CreateRequest(ctx context.Context, p Principal, id, key string
 		if e != nil {
 			return nil, e
 		}
-		if (in.Kind == "withdrawal" || in.Kind == "appeal") && latest.Owner != p {
+		if !complaint && latest.Owner != p {
 			return nil, ErrDenied
 		}
 		versionID := latest.ActiveID
@@ -1086,16 +1065,13 @@ func (s *Service) CreateRequest(ctx context.Context, p Principal, id, key string
 		if versionID == "" {
 			return nil, ErrConflict
 		}
-		includeTitle := in.Kind != "complaint" && latest.Owner == p && p.Valid()
-		if !includeTitle && latest.State == "published" && latest.ActiveID != "" {
-			includeTitle = discoverOK
-		}
-		out = RequestReceipt{ID: newID(), State: "pending", ResourceID: id, Kind: in.Kind, Category: in.Category, CreatedAt: s.now()}
-		if includeTitle {
+		out = RequestReceipt{ID: newID(), State: "pending", Kind: in.Kind, Category: in.Category, CreatedAt: s.now()}
+		if !complaint {
 			version, e := tx.Version(versionID)
 			if e != nil {
 				return nil, e
 			}
+			out.ResourceID = id
 			out.ResourceTitle = version.Version.Metadata.Title
 		}
 		if e := tx.SaveRequest(RequestRecord{Receipt: out, ResourceID: id, VersionID: versionID, Reporter: p, Request: in}); e != nil {

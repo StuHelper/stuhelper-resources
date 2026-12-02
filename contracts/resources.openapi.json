@@ -6061,7 +6061,7 @@
           "kind",
           "reason"
         ],
-        "description": "New complaints require a category, nonblank contact details and one to four evidence entries. Withdrawals and appeals omit category. All requests require a nonblank reason of at most 2000 Unicode characters. For other, explain the violation in reason. A legacy complaint can replay its already accepted request using its original body and idempotency key."
+        "description": "Complaints require a category, nonblank contact details and one to four evidence entries. Withdrawals and appeals omit category. All requests require a nonblank reason of at most 2000 Unicode characters. For other, explain the violation in reason."
       },
       "RequestReceipt": {
         "type": "object",
@@ -6090,7 +6090,8 @@
             "type": "string"
           },
           "resource_id": {
-            "type": "string"
+            "type": "string",
+            "description": "Resource ID for the submitting owner's withdrawal or appeal. Omitted from every complaint receipt."
           },
           "kind": {
             "type": "string"
@@ -6103,7 +6104,7 @@
           },
           "resource_title": {
             "type": "string",
-            "description": "Title snapshot at request submission. Present for an owner request, or when a complaint passed current content admission at submission. Omitted for other complaints and historical requests without an admission snapshot."
+            "description": "Title snapshot for the submitting owner's withdrawal or appeal. Omitted from every complaint receipt."
           },
           "category": {
             "$ref": "#/components/schemas/ViolationCategory"

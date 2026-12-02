@@ -97,7 +97,7 @@ func TestResourceComplaintCategoryHTTPAndDelivery(t *testing.T) {
 	}
 }
 
-func TestLegacyComplaintCategoryMigrationPreservesReplay(t *testing.T) {
+func TestComplaintMigrationPreservesEvidenceAndRedactsOldReceipts(t *testing.T) {
 	h := newFixture(t)
 	item := h.publish(t, h.draft(t, "legacy-category", "public"))
 	valid := r.Request{Kind: "complaint", Category: "copyright", Reason: "Identify reused material", Contact: "contact", Evidence: []string{"evidence"}}
@@ -107,21 +107,24 @@ func TestLegacyComplaintCategoryMigrationPreservesReplay(t *testing.T) {
 
 	old, err := h.s.CreateRequest(h.ctx, reader, item.ID, "old-category", valid)
 	must(t, err)
-	// Seed the pre-classification row and original replay with a receipt that
-	// predates kind and resource_id. The queued job still reads the request row.
+	// Seed old result snapshots with a title and resource ID. The delivery
+	// worker still reads the private routing fields and evidence.
 	original := valid
 	original.Category = ""
 	raw, err := json.Marshal(original)
 	must(t, err)
 	digest := sha256.Sum256(raw)
 	_, err = h.admin.ExecContext(h.ctx, `UPDATE resources.requests
-		SET data=data #- '{Request,category}' #- '{Receipt,category}' #- '{Receipt,kind}' #- '{Receipt,resource_id}'
-		WHERE id=$1`, old.ID)
+		SET data=jsonb_set(jsonb_set(data #- '{Request,category}' #- '{Receipt,category}' #- '{Receipt,kind}',
+			'{Receipt,resource_title}',to_jsonb('previous title'::text)), '{Receipt,resource_id}',to_jsonb($2::text))
+		WHERE id=$1`, old.ID, item.ID)
 	must(t, err)
 	_, err = h.admin.ExecContext(h.ctx, `UPDATE resources.replays
-		SET data=jsonb_set(data #- '{Result,category}' #- '{Result,kind}' #- '{Result,resource_id}','{Digest}',to_jsonb($2::text))
+		SET data=jsonb_set(jsonb_set(jsonb_set(data #- '{Result,category}' #- '{Result,kind}',
+			'{Digest}',to_jsonb($2::text)), '{Result,resource_title}',to_jsonb('previous title'::text)),
+			'{Result,resource_id}',to_jsonb($3::text))
 		WHERE data#>>'{Result,id}'=$1`,
-		old.ID, hex.EncodeToString(digest[:]))
+		old.ID, hex.EncodeToString(digest[:]), item.ID)
 	must(t, err)
 	_, err = h.admin.ExecContext(h.ctx, `INSERT INTO resources.replays(key,data)
 		VALUES ('other-operation',jsonb_build_object('Result',jsonb_build_object('id',$1::text,'state','published')))`, old.ID)
@@ -135,10 +138,15 @@ func TestLegacyComplaintCategoryMigrationPreservesReplay(t *testing.T) {
 	if hasCategory {
 		t.Fatal("migration wrote a complaint category into another operation result")
 	}
-	replay, err := h.s.CreateRequest(h.ctx, reader, item.ID, "old-category", original)
-	must(t, err)
-	if replay.ID != old.ID || replay.Category != "other" {
-		t.Fatalf("legacy replay lost category or changed receipt: %+v", replay)
+	var category string
+	var revealsTarget bool
+	must(t, h.admin.QueryRowContext(h.ctx, `SELECT data#>>'{Result,category}', data->'Result' ?| ARRAY['resource_title','resource_id']
+		FROM resources.replays WHERE data#>>'{Result,id}'=$1 AND key<>'other-operation'`, old.ID).Scan(&category, &revealsTarget))
+	if category != "other" || revealsTarget {
+		t.Fatalf("unexpected migrated replay: category=%q, exposes target=%t", category, revealsTarget)
+	}
+	if _, err := h.s.CreateRequest(h.ctx, reader, item.ID, "old-category", original); !errors.Is(err, r.ErrInput) {
+		t.Fatalf("old request without category was accepted: %v", err)
 	}
 	if _, err = h.s.CreateRequest(h.ctx, reader, item.ID, "new-unclassified", original); !errors.Is(err, r.ErrInput) {
 		t.Fatalf("new request without category was accepted: %v", err)
@@ -155,7 +163,7 @@ func TestLegacyComplaintCategoryMigrationPreservesReplay(t *testing.T) {
 	}
 	migrated, err := h.s.RequestStatus(h.ctx, reader, old.ID)
 	must(t, err)
-	if migrated.Category != "other" || migrated.TaskID == "" {
+	if migrated.Category != "other" || migrated.TaskID == "" || migrated.ResourceTitle != "" || migrated.ResourceID != "" {
 		t.Fatalf("missing migrated category or task ID: %+v", migrated)
 	}
 }

@@ -848,7 +848,7 @@ export interface components {
             state: "published" | "unlisted" | "blocked";
             reason: string;
         };
-        /** @description New complaints require a category, nonblank contact details and one to four evidence entries. Withdrawals and appeals omit category. All requests require a nonblank reason of at most 2000 Unicode characters. For other, explain the violation in reason. A legacy complaint can replay its already accepted request using its original body and idempotency key. */
+        /** @description Complaints require a category, nonblank contact details and one to four evidence entries. Withdrawals and appeals omit category. All requests require a nonblank reason of at most 2000 Unicode characters. For other, explain the violation in reason. */
         Request: {
             /** @enum {string} */
             kind: "withdrawal" | "complaint" | "appeal";
@@ -865,11 +865,12 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             task_id?: string;
+            /** @description Resource ID for the submitting owner's withdrawal or appeal. Omitted from every complaint receipt. */
             resource_id?: string;
             kind?: string;
             decision_reason?: string;
             can_appeal: boolean;
-            /** @description Title snapshot at request submission. Present for an owner request, or when a complaint passed current content admission at submission. Omitted for other complaints and historical requests without an admission snapshot. */
+            /** @description Title snapshot for the submitting owner's withdrawal or appeal. Omitted from every complaint receipt. */
             resource_title?: string;
             category?: components["schemas"]["ViolationCategory"];
         };

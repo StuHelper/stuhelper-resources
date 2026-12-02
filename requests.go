@@ -120,7 +120,6 @@ func (s *Service) Requests(ctx context.Context, p Principal, n int, after string
 				return ErrUnavailable
 			}
 			receipt := row.Receipt
-			receipt.ResourceID = row.ResourceID
 			receipt.Kind = row.Request.Kind
 			receipt.TaskID = row.ExternalID
 			out.Items = append(out.Items, receipt)
