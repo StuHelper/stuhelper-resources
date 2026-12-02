@@ -123,6 +123,7 @@ scenario_tests:
     - references_test.go#TestOwnResourceNamesRequireUploadOwnershipAndKeepContentPrivate
     - references_test.go#TestComplaintReceiptsOmitTargetBeforeAndAfterAdmissionChanges
     - complaint_category_test.go#TestComplaintMigrationPreservesEvidenceAndRedactsOldReceipts
+    - favorites_access_test.go#TestVisibleResourceIDsFollowCurrentDiscoveryAndSchool
     - utf8_collation_test.go#TestUTF8CollationDatabasePreservesByteOrderForReferencesAndPagination
   RES-14:
     - file_access_test.go#TestPreviewAndDownloadShareCurrentRightsAndExactMissingConditions

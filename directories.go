@@ -305,20 +305,22 @@ func (s *Service) Directories(ctx context.Context, p Principal, school, course, 
 const maxDirectoryPackageCandidates = 10_000
 
 func (s *Service) directoryResources(ctx context.Context, p Principal, id string) ([]string, string, error) {
+	var root Directory
+	if err := s.repo.Transaction(ctx, func(tx Transaction) error {
+		var err error
+		root, err = tx.Directory(id)
+		return err
+	}); err != nil {
+		return nil, "", err
+	}
+	if !root.Enabled {
+		return nil, "", ErrNotFound
+	}
+	if err := s.auth(ctx, p, "package", root.SchoolID); err != nil {
+		return nil, "", err
+	}
 	ids := []string{}
-	school := ""
-	e := s.repo.Transaction(ctx, func(tx Transaction) error {
-		root, e := tx.Directory(id)
-		if e != nil {
-			return e
-		}
-		if !root.Enabled {
-			return ErrNotFound
-		}
-		school = root.SchoolID
-		if e := s.auth(ctx, p, "package", school); e != nil {
-			return e
-		}
+	err := s.repo.Transaction(ctx, func(tx Transaction) error {
 		queue := []string{id}
 		seen := map[string]bool{}
 		for len(queue) > 0 {
@@ -363,7 +365,7 @@ func (s *Service) directoryResources(ctx context.Context, p Principal, id string
 		}
 		return nil
 	})
-	return ids, school, e
+	return ids, root.SchoolID, err
 }
 func (s *Service) CreatePackage(ctx context.Context, p Principal, key string, in PackageRequest) (Package, error) {
 	var out Package
