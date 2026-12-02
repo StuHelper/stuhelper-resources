@@ -43,8 +43,9 @@ type Membership struct {
 	Revision   int64     `json:"revision"`
 }
 type UnlockDecision struct {
-	Eligible bool   `json:"eligible"`
-	Reason   string `json:"reason"`
+	Eligible  bool   `json:"eligible"`
+	HasAccess bool   `json:"has_access"`
+	Reason    string `json:"reason"`
 }
 
 func (s *Service) ListCoverage(ctx context.Context, p Principal, limit int, after string) (CoveragePage, error) {
@@ -291,42 +292,49 @@ func (s *Service) UnlockEligibility(ctx context.Context, p Principal, id string)
 	if e != nil {
 		return UnlockDecision{}, e
 	}
-	return s.unlockEligibilityFor(ctx, p, r, v, s.access(ctx, p, r, v))
+	s = s.withRequestAuthority()
+	facts, accessErr := s.access(ctx, p, r, v, nil)
+	return s.unlockEligibilityFor(ctx, p, r, v, facts, accessErr)
 }
-func (s *Service) unlockEligibilityFor(ctx context.Context, p Principal, r Record, v VersionRecord, accessErr error) (UnlockDecision, error) {
+func (s *Service) unlockEligibilityFor(ctx context.Context, p Principal, r Record, v VersionRecord, facts *AccessFacts, accessErr error) (UnlockDecision, error) {
 	no := func(reason string) (UnlockDecision, error) { return UnlockDecision{Reason: reason}, nil }
 	if r.State != "published" || v.Version.State != "published" || v.ReferenceID == "" {
 		return no("resource_unavailable")
 	}
 	if accessErr == nil {
-		return no("already_accessible")
+		return UnlockDecision{HasAccess: true, Reason: "already_accessible"}, nil
 	}
 	if !denied(accessErr) {
 		return UnlockDecision{}, accessErr
 	}
-	var e error
-
-	for _, action := range []string{"discover", "purchase"} {
-		if e = s.auth(ctx, p, action, r.SchoolID); e != nil {
-			if denied(e) {
-				return no("requirements_missing")
-			}
-			return UnlockDecision{}, e
+	if err := s.auth(ctx, p, "discover", r.SchoolID); err != nil {
+		if denied(err) {
+			return no("requirements_missing")
 		}
+		return UnlockDecision{}, err
+	}
+	if v.Version.Metadata.Access == "restricted" {
+		if facts == nil {
+			loaded, err := s.accessFacts(ctx, p, r, v)
+			if err != nil {
+				return UnlockDecision{}, err
+			}
+			facts = &loaded
+		}
+		if facts.permitsDelivery(true) {
+			return UnlockDecision{HasAccess: true, Reason: "already_entitled"}, nil
+		}
+	}
+	if err := s.auth(ctx, p, "purchase", r.SchoolID); err != nil {
+		if denied(err) {
+			return no("requirements_missing")
+		}
+		return UnlockDecision{}, err
 	}
 	if v.Version.Metadata.Access != "restricted" {
 		return no("not_purchasable")
 	}
 	return UnlockDecision{Eligible: true, Reason: "eligible"}, nil
-}
-func (s *Service) localRights(ctx context.Context, p Principal, r Record, v VersionRecord) (Entitlement, error) {
-	var out Entitlement
-	e := s.repo.Transaction(ctx, func(tx Transaction) error {
-		var e error
-		out, e = tx.Rights(p.Key(), r.ID, r.SchoolID, v.Version.Metadata.DirectoryID, v.Version.Metadata.CategoryID, s.now())
-		return e
-	})
-	return out, e
 }
 
 // Consume is a trusted relay boundary. Authentication of the producer belongs to

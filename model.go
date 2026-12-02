@@ -15,14 +15,18 @@ import (
 )
 
 var (
-	ErrRateLimited     = errors.New("rate_limited")
-	ErrInput           = errors.New("resources_invalid_input")
-	ErrUnauthenticated = errors.New("resources_authentication_required")
-	ErrDenied          = errors.New("resources_permission_denied")
-	ErrNotFound        = errors.New("resources_not_found")
-	ErrConflict        = errors.New("resources_conflict")
-	ErrUnavailable     = errors.New("resources_unavailable")
-	ErrCapacity        = errors.New("resources_capacity_exceeded")
+	ErrRateLimited        = errors.New("rate_limited")
+	ErrInput              = errors.New("resources_invalid_input")
+	ErrUnauthenticated    = errors.New("resources_authentication_required")
+	ErrDenied             = errors.New("resources_permission_denied")
+	ErrNotFound           = errors.New("resources_not_found")
+	ErrConflict           = errors.New("resources_conflict")
+	ErrReviewSuperseded   = errors.New("resource_version_superseded")
+	ErrPublicationPending = errors.New("resources_publication_pending")
+	ErrPublicationFailed  = errors.New("resources_publication_failed")
+	ErrSensitiveContent   = errors.New("resources_sensitive_content")
+	ErrUnavailable        = errors.New("resources_unavailable")
+	ErrCapacity           = errors.New("resources_capacity_exceeded")
 )
 
 type Principal struct {
@@ -197,15 +201,17 @@ type Record struct {
 	CreatedAt   time.Time
 }
 type VersionRecord struct {
-	RestoreRevision  int64
-	ReviewRevision   int64
-	Version          Version
-	ResourceID       string
-	FileOwner        Principal
-	ReferenceID      string
-	ModerationTaskID string
-	DecisionID       string
-	DecisionRevision int64
+	RestoreRevision         int64
+	ReviewRevision          int64
+	Version                 Version
+	ResourceID              string
+	FileOwner               Principal
+	ReferenceID             string
+	ModerationTaskID        string
+	DecisionID              string
+	DecisionRevision        int64
+	PublicationOutcome      string `json:",omitempty"`
+	DecisionRetryGeneration int64  `json:",omitempty"`
 }
 type Resource struct {
 	AvailableMethods      []string `json:"available_methods,omitempty"`
@@ -240,11 +246,14 @@ type Filter struct {
 	IncludeUnpublished, FailedOnly                                      bool
 }
 type Decision struct {
-	ID        string `json:"id"`
-	Revision  int64  `json:"revision"`
-	VersionID string `json:"version_id"`
-	Action    string `json:"action"`
-	Reason    string `json:"reason"`
+	ID                 string    `json:"id"`
+	Revision           int64     `json:"revision"`
+	VersionID          string    `json:"version_id"`
+	Action             string    `json:"action"`
+	Reason             string    `json:"reason"`
+	PreviousDecisionID string    `json:"-"`
+	RetryGeneration    int64     `json:"-"`
+	RetryActor         Principal `json:"-"`
 }
 type StateChange struct {
 	Revision int64  `json:"revision"`
@@ -414,10 +423,22 @@ type ReviewSubmission struct {
 	ResourceID, VersionID, SchoolID, Title, Description string
 	Revision                                            int64
 }
+type ReviewWithdrawal struct {
+	VersionID, SchoolID string
+	Owner               Principal
+	SubmittedRevision   int64
+}
+type RequestDelivery struct {
+	VersionID, ReceiptID string
+	Reporter             Principal
+	Request              Request
+}
 type Moderation interface {
+	Check(ctx context.Context, school, title, description string) (blocked bool, err error)
 	Status(context.Context, Principal, string) (RequestStatus, error)
 	Submit(context.Context, string, ReviewSubmission) (string, error)
-	Request(context.Context, string, string, Principal, Request) (string, error)
+	Withdraw(context.Context, string, ReviewWithdrawal) error
+	Request(context.Context, string, RequestDelivery) (string, error)
 }
 type RequestStatus struct {
 	State, Reason string
@@ -499,7 +520,7 @@ type Repository interface {
 }
 type Transaction interface {
 	RetainsSource(mediaVersionID string) (bool, error)
-	FailedReleaseJob(resourceID string) (Job, error)
+	FailedCleanupJob(resourceID string) (Job, error)
 	Coverage(string) (Coverage, error)
 	SaveCoverage(Coverage) error
 	Purchase(string) (PurchaseSource, error)
@@ -536,6 +557,7 @@ type Transaction interface {
 	SavePackage(PackageRecord) error
 	Request(string) (RequestRecord, error)
 	Requests(Principal, int, string) ([]RequestRecord, error)
+	RequestScopes(Principal, []string) (map[string]string, error)
 	SaveRequest(RequestRecord) error
 	Job(string) (Job, error)
 	SaveJob(Job) error

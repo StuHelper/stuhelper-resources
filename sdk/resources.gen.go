@@ -318,6 +318,7 @@ func (e ResourceMissingConditions) Valid() bool {
 const (
 	ResourcesDependencyFailed  ResourceOperationErrorCode = "resources_dependency_failed"
 	ResourcesDependencyPending ResourceOperationErrorCode = "resources_dependency_pending"
+	ResourcesPublicationFailed ResourceOperationErrorCode = "resources_publication_failed"
 )
 
 // Valid indicates whether the value is a known member of the ResourceOperationErrorCode enum.
@@ -326,6 +327,8 @@ func (e ResourceOperationErrorCode) Valid() bool {
 	case ResourcesDependencyFailed:
 		return true
 	case ResourcesDependencyPending:
+		return true
+	case ResourcesPublicationFailed:
 		return true
 	default:
 		return false
@@ -773,6 +776,21 @@ func (e ListEntitledResourcesParamsSort) Valid() bool {
 	}
 }
 
+// Defines values for DownloadReviewFileParamsPreview.
+const (
+	N1 DownloadReviewFileParamsPreview = "1"
+)
+
+// Valid indicates whether the value is a known member of the DownloadReviewFileParamsPreview enum.
+func (e DownloadReviewFileParamsPreview) Valid() bool {
+	switch e {
+	case N1:
+		return true
+	default:
+		return false
+	}
+}
+
 // Associations defines model for Associations.
 type Associations struct {
 	CourseId   *string `json:"course_id,omitempty"`
@@ -1041,6 +1059,11 @@ type OwnResourceSummary struct {
 	ResourceCount  int `json:"resource_count"`
 }
 
+// OwnReviewReference defines model for OwnReviewReference.
+type OwnReviewReference struct {
+	ResourceId string `json:"resource_id"`
+}
+
 // Package defines model for Package.
 type Package struct {
 	ExpiresAt time.Time     `json:"expires_at"`
@@ -1094,7 +1117,7 @@ type References struct {
 	MissingIds []string    `json:"missing_ids"`
 }
 
-// Request New complaints require a category, nonblank contact details and one to four evidence entries. Withdrawals and appeals omit category. All requests require a nonblank reason of at most 2000 Unicode characters. For other, explain the violation in reason. A legacy complaint can replay its already accepted request using its original body and idempotency key.
+// Request Complaints require a category, nonblank contact details and one to four evidence entries. Withdrawals and appeals omit category. All requests require a nonblank reason of at most 2000 Unicode characters. For other, explain the violation in reason.
 type Request struct {
 	// Category Fixed Moderation violation category used for resource complaints. illegal_content (违法违规), pornography (色情低俗), gambling_drugs (赌博毒品违禁品), fraud (诈骗钓鱼), violence_threat (暴力威胁), minors_harm (危害未成年人), personal_attack (辱骂攻击), harassment_discrimination (骚扰歧视), defamation_rumor (诽谤谣言), privacy_leak (泄露隐私), impersonation (冒充他人), copyright (侵犯著作权), other_ip (侵犯其他权益), academic_integrity (学术不端), leaked_exam (泄露试题), fake_review (不实评价), wrong_teacher (教师或课程对应错误), wrong_info (信息错误), spam (广告垃圾), malware (恶意文件或链接), duplicate (重复内容), low_quality (内容质量低), author_update (作者要求更新), other (其他).
 	Category       *ViolationCategory `json:"category,omitempty"`
@@ -1124,9 +1147,11 @@ type RequestReceipt struct {
 	DecisionReason *string            `json:"decision_reason,omitempty"`
 	Id             string             `json:"id"`
 	Kind           *string            `json:"kind,omitempty"`
-	ResourceId     *string            `json:"resource_id,omitempty"`
 
-	// ResourceTitle Title snapshot at request submission. Present for an owner request, or when a complaint passed current content admission at submission. Omitted for other complaints and historical requests without an admission snapshot.
+	// ResourceId Resource ID for the submitting owner's withdrawal or appeal. Omitted from every complaint receipt.
+	ResourceId *string `json:"resource_id,omitempty"`
+
+	// ResourceTitle Title snapshot for the submitting owner's withdrawal or appeal. Omitted from every complaint receipt.
 	ResourceTitle *string             `json:"resource_title,omitempty"`
 	State         RequestReceiptState `json:"state"`
 	TaskId        *string             `json:"task_id,omitempty"`
@@ -1145,10 +1170,10 @@ type Resource struct {
 	Id                string                       `json:"id"`
 	MissingConditions *[]ResourceMissingConditions `json:"missing_conditions,omitempty"`
 
-	// OperationErrorCode Scoped administrator view only: sanitized error code of the active proposal background job.
+	// OperationErrorCode Sanitized background operation error for scoped administrators or a delivery failure for the proposal owner.
 	OperationErrorCode *ResourceOperationErrorCode `json:"operation_error_code,omitempty"`
 
-	// OperationState Scoped administrator view only: current background review or publication job state for the active proposal.
+	// OperationState Current background review or publication state for scoped administrators. The owner can see when an approved proposal failed delivery.
 	OperationState        *ResourceOperationState          `json:"operation_state,omitempty"`
 	Owned                 bool                             `json:"owned"`
 	Proposal              *Version                         `json:"proposal,omitempty"`
@@ -1165,10 +1190,10 @@ type ResourceAvailableMethods string
 // ResourceMissingConditions defines model for Resource.MissingConditions.
 type ResourceMissingConditions string
 
-// ResourceOperationErrorCode Scoped administrator view only: sanitized error code of the active proposal background job.
+// ResourceOperationErrorCode Sanitized background operation error for scoped administrators or a delivery failure for the proposal owner.
 type ResourceOperationErrorCode string
 
-// ResourceOperationState Scoped administrator view only: current background review or publication job state for the active proposal.
+// ResourceOperationState Current background review or publication state for scoped administrators. The owner can see when an approved proposal failed delivery.
 type ResourceOperationState string
 
 // ResourceState defines model for Resource.State.
@@ -1528,6 +1553,15 @@ type RetryResourceRequestJSONBody = map[string]interface{}
 type RetryResourceRequestParams struct {
 	IdempotencyKey string `json:"Idempotency-Key"`
 }
+
+// DownloadReviewFileParams defines parameters for DownloadReviewFile.
+type DownloadReviewFileParams struct {
+	// Preview Use 1 for an inline PDF or raster preview. Other files are available as attachments.
+	Preview *DownloadReviewFileParamsPreview `form:"preview,omitempty" json:"preview,omitempty"`
+}
+
+// DownloadReviewFileParamsPreview defines parameters for DownloadReviewFile.
+type DownloadReviewFileParamsPreview string
 
 // CreateDraftJSONRequestBody defines body for CreateDraft for application/json ContentType.
 type CreateDraftJSONRequestBody = DraftWrite
@@ -1999,10 +2033,17 @@ type ClientInterface interface {
 	// Corresponds with GET /api/v1/resources/review/{version} (the `ReviewResource` operationId).
 	ReviewResource(ctx context.Context, version string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DownloadReviewFile Download quarantined file for an authorized current review
+	// DownloadReviewFile Download or preview the exact authorized current review file
 	//
 	// Corresponds with GET /api/v1/resources/review/{version}/file (the `DownloadReviewFile` operationId).
-	DownloadReviewFile(ctx context.Context, version string, reqEditors ...RequestEditorFn) (*http.Response, error)
+	DownloadReviewFile(ctx context.Context, version string, params *DownloadReviewFileParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetOwnReviewReference Resolve a resource review version to its owner’s resource
+	//
+	// Requires the current owner and request access. The reference stays available for a retained earlier version. Foreign and unknown references return the same response.
+	//
+	// Corresponds with GET /api/v1/resources/review/{version}/reference (the `GetOwnReviewReference` operationId).
+	GetOwnReviewReference(ctx context.Context, version string, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 // ListResources ListResources
@@ -2886,11 +2927,28 @@ func (c *Client) ReviewResource(ctx context.Context, version string, reqEditors 
 	return c.Client.Do(req)
 }
 
-// DownloadReviewFile Download quarantined file for an authorized current review
+// DownloadReviewFile Download or preview the exact authorized current review file
 //
 // Corresponds with GET /api/v1/resources/review/{version}/file (the `DownloadReviewFile` operationId).
-func (c *Client) DownloadReviewFile(ctx context.Context, version string, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewDownloadReviewFileRequest(c.Server, version)
+func (c *Client) DownloadReviewFile(ctx context.Context, version string, params *DownloadReviewFileParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDownloadReviewFileRequest(c.Server, version, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetOwnReviewReference Resolve a resource review version to its owner’s resource
+//
+// Requires the current owner and request access. The reference stays available for a retained earlier version. Foreign and unknown references return the same response.
+//
+// Corresponds with GET /api/v1/resources/review/{version}/reference (the `GetOwnReviewReference` operationId).
+func (c *Client) GetOwnReviewReference(ctx context.Context, version string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetOwnReviewReferenceRequest(c.Server, version)
 	if err != nil {
 		return nil, err
 	}
@@ -5799,7 +5857,7 @@ func NewReviewResourceRequest(server string, version string) (*http.Request, err
 }
 
 // NewDownloadReviewFileRequest constructs an http.Request for the DownloadReviewFile method
-func NewDownloadReviewFileRequest(server string, version string) (*http.Request, error) {
+func NewDownloadReviewFileRequest(server string, version string, params *DownloadReviewFileParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -5815,6 +5873,67 @@ func NewDownloadReviewFileRequest(server string, version string) (*http.Request,
 	}
 
 	operationPath := fmt.Sprintf("/api/v1/resources/review/%s/file", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Preview != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "preview", *params.Preview, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetOwnReviewReferenceRequest constructs an http.Request for the GetOwnReviewReference method
+func NewGetOwnReviewReferenceRequest(server string, version string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "version", version, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/resources/review/%s/reference", pathParam0)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -6273,12 +6392,21 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /api/v1/resources/review/{version} (the `ReviewResource` operationId).
 	ReviewResourceWithResponse(ctx context.Context, version string, reqEditors ...RequestEditorFn) (*ReviewResourceResponse, error)
 
-	// DownloadReviewFileWithResponse Download quarantined file for an authorized current review
+	// DownloadReviewFileWithResponse Download or preview the exact authorized current review file
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /api/v1/resources/review/{version}/file (the `DownloadReviewFile` operationId).
-	DownloadReviewFileWithResponse(ctx context.Context, version string, reqEditors ...RequestEditorFn) (*DownloadReviewFileResponse, error)
+	DownloadReviewFileWithResponse(ctx context.Context, version string, params *DownloadReviewFileParams, reqEditors ...RequestEditorFn) (*DownloadReviewFileResponse, error)
+
+	// GetOwnReviewReferenceWithResponse Resolve a resource review version to its owner’s resource
+	//
+	// Requires the current owner and request access. The reference stays available for a retained earlier version. Foreign and unknown references return the same response.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/v1/resources/review/{version}/reference (the `GetOwnReviewReference` operationId).
+	GetOwnReviewReferenceWithResponse(ctx context.Context, version string, reqEditors ...RequestEditorFn) (*GetOwnReviewReferenceResponse, error)
 }
 
 type ListResourcesResponse struct {
@@ -9857,6 +9985,82 @@ func (r DownloadReviewFileResponse) ContentType() string {
 	return ""
 }
 
+type GetOwnReviewReferenceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *OwnReviewReference
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Problem
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Problem
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Problem
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Problem
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetOwnReviewReferenceResponse) GetJSON200() *OwnReviewReference {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetOwnReviewReferenceResponse) GetJSON400() *Problem {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetOwnReviewReferenceResponse) GetJSON401() *Problem {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetOwnReviewReferenceResponse) GetJSON403() *Problem {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetOwnReviewReferenceResponse) GetJSON404() *Problem {
+	return r.JSON404
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetOwnReviewReferenceResponse) GetJSON503() *Problem {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r GetOwnReviewReferenceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetOwnReviewReferenceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetOwnReviewReferenceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetOwnReviewReferenceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // ListResourcesWithResponse ListResources
 //
 // Requires current content admission in the served school: valid campus eligibility or verified teacher status. Missing admission returns 403; unavailable required facts return 503. No preview, content, counts or statistics are returned on rejection.
@@ -10572,17 +10776,32 @@ func (c *ClientWithResponses) ReviewResourceWithResponse(ctx context.Context, ve
 	return ParseReviewResourceResponse(rsp)
 }
 
-// DownloadReviewFileWithResponse Download quarantined file for an authorized current review
+// DownloadReviewFileWithResponse Download or preview the exact authorized current review file
 //
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with GET /api/v1/resources/review/{version}/file (the `DownloadReviewFile` operationId).
-func (c *ClientWithResponses) DownloadReviewFileWithResponse(ctx context.Context, version string, reqEditors ...RequestEditorFn) (*DownloadReviewFileResponse, error) {
-	rsp, err := c.DownloadReviewFile(ctx, version, reqEditors...)
+func (c *ClientWithResponses) DownloadReviewFileWithResponse(ctx context.Context, version string, params *DownloadReviewFileParams, reqEditors ...RequestEditorFn) (*DownloadReviewFileResponse, error) {
+	rsp, err := c.DownloadReviewFile(ctx, version, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
 	return ParseDownloadReviewFileResponse(rsp)
+}
+
+// GetOwnReviewReferenceWithResponse Resolve a resource review version to its owner’s resource
+//
+// Requires the current owner and request access. The reference stays available for a retained earlier version. Foreign and unknown references return the same response.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/v1/resources/review/{version}/reference (the `GetOwnReviewReference` operationId).
+func (c *ClientWithResponses) GetOwnReviewReferenceWithResponse(ctx context.Context, version string, reqEditors ...RequestEditorFn) (*GetOwnReviewReferenceResponse, error) {
+	rsp, err := c.GetOwnReviewReference(ctx, version, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetOwnReviewReferenceResponse(rsp)
 }
 
 // ParseListResourcesResponse parses an HTTP response from a ListResourcesWithResponse call
@@ -13717,6 +13936,67 @@ func ParseDownloadReviewFileResponse(rsp *http.Response) (*DownloadReviewFileRes
 			return nil, err
 		}
 		response.JSON413 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetOwnReviewReferenceResponse parses an HTTP response from a GetOwnReviewReferenceWithResponse call
+func ParseGetOwnReviewReferenceResponse(rsp *http.Response) (*GetOwnReviewReferenceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetOwnReviewReferenceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest OwnReviewReference
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest Problem

@@ -56,6 +56,21 @@ WHERE request.id=replay.data#>>'{Result,id}'
   AND request.data#>>'{Request,kind}'='complaint'
   AND replay.data#>>'{Result,category}' IS DISTINCT FROM request.data#>>'{Request,category}';
 
+-- Keep the routing target on the private request, outside the complaint receipt.
+UPDATE resources.requests
+SET data=jsonb_set(data,'{Receipt}',(data->'Receipt')-'resource_id'-'resource_title')
+WHERE data#>>'{Request,kind}'='complaint'
+  AND data->'Receipt' ?| ARRAY['resource_id','resource_title'];
+
+UPDATE resources.replays AS replay
+SET data=jsonb_set(replay.data,'{Result}',(replay.data->'Result')-'resource_id'-'resource_title')
+FROM resources.requests AS request
+WHERE request.id=replay.data#>>'{Result,id}'
+  AND replay.data#>'{Result,created_at}'=request.data#>'{Receipt,created_at}'
+  AND COALESCE(replay.data#>>'{Result,kind}','complaint')='complaint'
+  AND request.data#>>'{Request,kind}'='complaint'
+  AND replay.data->'Result' ?| ARRAY['resource_id','resource_title'];
+
 CREATE TABLE IF NOT EXISTS resources.audit (id text PRIMARY KEY, data jsonb NOT NULL, reason text NOT NULL DEFAULT '', result text NOT NULL DEFAULT 'unknown' CHECK(result IN ('success','denied','failed','unknown')), recorded_xid xid8 NOT NULL DEFAULT pg_current_xact_id(), audit_actor text NOT NULL DEFAULT 'unknown', audit_target text NOT NULL DEFAULT 'unknown', audit_action text NOT NULL DEFAULT 'unknown', audit_school text NOT NULL DEFAULT '*', audit_group text NOT NULL DEFAULT '*', audit_time timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS resources.outbox(id text PRIMARY KEY, data jsonb NOT NULL, seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE, sent_at timestamptz);
 DROP INDEX IF EXISTS resources.resources_outbox_pending;

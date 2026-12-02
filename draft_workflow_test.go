@@ -193,6 +193,17 @@ func TestDraftOneStepSubmitRejectionReasonWithdrawAndDelete(t *testing.T) {
 	if _, err := h.s.ApplyDecision(h.ctx, manager, itemID, "late-approve", r.Decision{ID: "dec-stale", Revision: staleRevision, VersionID: staleVersionID, Action: "approve"}); !errors.Is(err, r.ErrConflict) {
 		t.Fatalf("stale review accepted after withdraw: %v", err)
 	}
+	h.drain(t)
+	if len(h.moderation.withdrawals) != 1 {
+		t.Fatalf("previous review was not withdrawn: %+v", h.moderation.withdrawals)
+	}
+	for key, cancellation := range h.moderation.withdrawals {
+		submission := h.moderation.items[key]
+		if cancellation.VersionID != staleVersionID || cancellation.VersionID != submission.VersionID ||
+			cancellation.SubmittedRevision != submission.SubmittedRevision || cancellation.Owner != uploader {
+			t.Fatalf("withdrawal did not address the exact submitted task: %+v", cancellation)
+		}
+	}
 
 	// Re-submit via one-step UpdateDraft, then reject with reason containing control char -> sanitized reason visible to owner, hidden once published.
 	updated, err := h.s.UpdateDraft(h.ctx, uploader, itemID, "resubmit-update", r.DraftWrite{
@@ -292,7 +303,9 @@ func TestDraftOneStepSubmitRejectionReasonWithdrawAndDelete(t *testing.T) {
 	must(t, err)
 	h.drain(t)
 	_, err = h.s.ApplyContentDecision(h.ctx, manager, r.Decision{ID: "mod-pub-1", Revision: pubDraft.Revision, VersionID: pubDraft.Proposal.ID, Action: "publish", Reason: "内部审核备注"})
-	must(t, err)
+	if !errors.Is(err, r.ErrPublicationPending) {
+		t.Fatalf("publishing submission did not await delivery: %v", err)
+	}
 	h.drain(t)
 	publicView, err := h.s.Get(h.ctx, reader, pubDraft.ID)
 	must(t, err)

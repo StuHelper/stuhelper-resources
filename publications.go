@@ -170,6 +170,11 @@ func (s *Service) CreateDraft(ctx context.Context, p Principal, key string, in D
 	if e := s.validateDraft(ctx, in.Metadata); e != nil {
 		return out, e
 	}
+	if in.Submit {
+		if err := s.checkReviewPolicy(ctx, in.Metadata); err != nil {
+			return out, err
+		}
+	}
 	if in.Metadata.Origin.VerifiedInstructor {
 		if e := s.verifyInstructor(ctx, p, in.Metadata.Associations); e != nil {
 			return out, e
@@ -324,14 +329,14 @@ func (s *Service) applyProposalDecision(tx Transaction, r Record, v *VersionReco
 	if v.ResourceID != r.ID || r.ProposalID != in.VersionID || r.Revision != in.Revision || v.Version.State != "pending" || r.State == "blocked" {
 		return ErrConflict
 	}
-	if _, e := currentCategory(tx, v.Version.Metadata); e != nil {
-		return e
-	}
 	v.DecisionID = in.ID
 	v.DecisionRevision = in.Revision
 	v.Version.DecisionReason = sanitizeDecisionReason(in.Reason)
 	v.Version.State = "rejected"
 	if approve {
+		if _, e := currentCategory(tx, v.Version.Metadata); e != nil {
+			return e
+		}
 		v.Version.State = "preparing"
 		if e := s.queuePublish(tx, r.ID, *v); e != nil {
 			return e
@@ -368,6 +373,11 @@ func (s *Service) UpdateDraft(ctx context.Context, p Principal, id, key string, 
 	}
 	if e = s.validateDraft(ctx, in.Metadata); e != nil {
 		return out, e
+	}
+	if in.Submit {
+		if err := s.checkReviewPolicy(ctx, in.Metadata); err != nil {
+			return out, err
+		}
 	}
 	if ownerWrite && in.Metadata.Origin.VerifiedInstructor {
 		if e = s.verifyInstructor(ctx, p, in.Metadata.Associations); e != nil {
@@ -428,14 +438,8 @@ func (s *Service) UpdateDraft(ctx context.Context, p Principal, id, key string, 
 		if proposal.Version.ID == "" || proposal.Version.State == "rejected" || proposal.Version.State == "pending" || proposal.Version.State == "preparing" {
 			previous := proposal
 			if previous.Version.ID != "" {
-				previous.Version.State = "superseded"
-				if e = tx.SaveVersion(previous); e != nil {
+				if e = s.supersedeProposal(tx, latest, previous); e != nil {
 					return nil, e
-				}
-				if previous.ReferenceID != "" {
-					if e = s.queue(tx, "release", id, previous.Version.ID, "", previous.ReferenceID); e != nil {
-						return nil, e
-					}
 				}
 			}
 			proposal = VersionRecord{ResourceID: id, Version: Version{ID: newID(), Number: latest.NextVersion, State: "draft", CreatedAt: s.now()}}
@@ -635,20 +639,34 @@ func (s *Service) Submit(ctx context.Context, p Principal, id, key string, in Co
 	if e != nil {
 		return out, e
 	}
-	if r.ProposalID != "" && r.Owner == p {
-		pv, e := s.version(ctx, r.ProposalID)
-		if e != nil {
-			return out, e
-		}
-		if pv.Version.Metadata.Origin.VerifiedInstructor {
-			if e = s.verifyInstructor(ctx, p, pv.Version.Metadata.Associations); e != nil {
-				return out, e
-			}
-		}
-	}
+	s = s.withRequestAuthority()
 	action := "upload"
 	if r.Owner != p {
 		action = "manage"
+	}
+	if err := s.auth(ctx, p, action, r.SchoolID); err != nil {
+		return out, err
+	}
+	if hit, err := s.precheckReplay(ctx, p, action, id, key, in, &out); hit || err != nil {
+		return out, err
+	}
+	if r.Revision != in.Revision || r.ProposalID == "" || r.State == "blocked" {
+		return out, ErrConflict
+	}
+	proposal, err := s.version(ctx, r.ProposalID)
+	if err != nil {
+		return out, err
+	}
+	if proposal.Version.State != "draft" || proposal.Version.File == nil {
+		return out, ErrConflict
+	}
+	if r.Owner == p && proposal.Version.Metadata.Origin.VerifiedInstructor {
+		if err := s.verifyInstructor(ctx, p, proposal.Version.Metadata.Associations); err != nil {
+			return out, err
+		}
+	}
+	if err := s.checkReviewPolicy(ctx, proposal.Version.Metadata); err != nil {
+		return out, err
 	}
 	returnOut := func(tx Transaction) (any, error) {
 		if e := checkTxOwnerActive(tx, p); e != nil {
@@ -705,6 +723,20 @@ func (s *Service) Submit(ctx context.Context, p Principal, id, key string, in Co
 	e = s.mutationWithBudget(ctx, p, action, r.SchoolID, key, id, in, &mutationBudget{addJob: true}, returnOut, &out)
 	return out, e
 }
+
+func (s *Service) checkReviewPolicy(ctx context.Context, metadata Metadata) error {
+	work, cancel := context.WithTimeout(ctx, s.cfg.OperationTimeout)
+	defer cancel()
+	blocked, err := s.deps.Moderation.Check(work, metadata.Associations.SchoolID, metadata.Title, metadata.Description)
+	if err != nil {
+		return normalizeDepError(ctx, err)
+	}
+	if blocked {
+		return ErrSensitiveContent
+	}
+	return nil
+}
+
 func (s *Service) WithdrawProposal(ctx context.Context, p Principal, id, key string, in Command) (Resource, error) {
 	var out Resource
 	if !p.Valid() {
@@ -745,8 +777,7 @@ func (s *Service) WithdrawProposal(ctx context.Context, p Principal, id, key str
 		if previous.Version.State != "pending" {
 			return nil, ErrConflict
 		}
-		previous.Version.State = "superseded"
-		if e = tx.SaveVersion(previous); e != nil {
+		if e = s.supersedeProposal(tx, latest, previous); e != nil {
 			return nil, e
 		}
 		draft := VersionRecord{
@@ -775,6 +806,22 @@ func (s *Service) WithdrawProposal(ctx context.Context, p Principal, id, key str
 	}, &out)
 	return out, e
 }
+func (s *Service) supersedeProposal(tx Transaction, resource Record, version VersionRecord) error {
+	if version.Version.State == "pending" && version.ReviewRevision > 0 {
+		if err := s.queue(tx, "review_withdrawal", resource.ID, version.Version.ID, reviewJobID(resource.ID, version.Version.ID), ""); err != nil {
+			return err
+		}
+	}
+	version.Version.State = "superseded"
+	if version.PublicationOutcome == publicationPending {
+		version.PublicationOutcome = publicationFailed
+	}
+	if err := tx.SaveVersion(version); err != nil {
+		return err
+	}
+	return s.releaseVersionRefs(tx, resource.ID, &version, "")
+}
+
 func (s *Service) DeleteDraft(ctx context.Context, p Principal, id, key string, revision int64) (DeleteReceipt, error) {
 	var out DeleteReceipt
 	if !p.Valid() {

@@ -222,7 +222,7 @@ func eventTargetAndRevision(id string, value any) (string, int64) {
 			target = v.ID
 		}
 	case requestCreation:
-		target, revision = v.ResourceID, v.resourceRevision
+		revision = v.resourceRevision
 	case RequestReceipt:
 		if target == "" {
 			target = v.ID

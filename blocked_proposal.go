@@ -43,13 +43,16 @@ func (s *Service) changeState(tx Transaction, r *Record, state string) error {
 		}
 	}
 	if v.Version.State == "preparing" {
+		if v.PublicationOutcome == publicationFailed {
+			return nil
+		}
 		return s.queuePublish(tx, r.ID, v)
 	}
 	if v.ModerationTaskID != "" {
 		return nil
 	}
 	// Reuse the review operation across a block, including a lost response.
-	id := hash([]string{"review", r.ID, v.Version.ID, "", ""})
+	id := reviewJobID(r.ID, v.Version.ID)
 	job, err := tx.Job(id)
 	if errors.Is(err, ErrNotFound) {
 		return s.queue(tx, "review", r.ID, v.Version.ID, "", "")
@@ -65,6 +68,10 @@ func (s *Service) changeState(tx Transaction, r *Record, state string) error {
 	job.AvailableAt = s.now()
 	job.Generation++
 	return tx.SaveJob(job)
+}
+
+func reviewJobID(resourceID, versionID string) string {
+	return hash([]string{"review", resourceID, versionID, "", ""})
 }
 
 func publicationJobID(resourceID string, v VersionRecord) string {
