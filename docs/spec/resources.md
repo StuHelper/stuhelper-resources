@@ -1,7 +1,7 @@
 ---
 type: spec
 status: Accepted
-updated: 2026-11-24
+updated: 2026-12-02
 ---
 
 # 资料分类、发布与交付
@@ -228,7 +228,9 @@ Authority 接口分别接收模块内动作 purchase 与 download.restricted，�
 
 购买与下载条件可分别配置。购买资格不满足仍返回 requirements_missing；依赖故障仍返回错误。内容准入、可售状态与已有访问权检查保持独立，购买条件不会撤销既有权益。
 
-Reason 包括 eligible、already_accessible、unauthenticated、not_found、resource_unavailable、requirements_missing 与 not_purchasable。依赖故障返回错误，不能扣费。
+已有有效单独授权、购买或会员覆盖时，HasAccess 为真。下载资格暂缺时返回 already_entitled，资料详情保留下载资格提示，且不显示购买方式。
+
+Reason 包括 eligible、already_accessible、already_entitled、unauthenticated、not_found、resource_unavailable、requirements_missing 与 not_purchasable。依赖故障返回错误，不能扣费。
 
 资料详情在有访问权时返回 download，在满足购买条件时返回 purchase。purchase_available 表示资源模块已支持购买协作；backend 仍须确认 billing 可用并合并价格。本模块不保存商业条款或支付资料。
 

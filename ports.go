@@ -60,7 +60,8 @@ func (s *Service) AuthorizeFile(ctx context.Context, p Principal, b FileBinding,
 		if b.ReferenceID == "" || b.ReferenceID != v.ReferenceID {
 			return ErrDenied
 		}
-		return s.access(ctx, p, r, v)
+		_, err := s.access(ctx, p, r, v, nil)
+		return err
 	case "publish":
 		if e = s.auth(ctx, p, "media.publish", r.SchoolID); e != nil {
 			return e

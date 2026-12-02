@@ -149,6 +149,7 @@ scenario_tests:
   RES-18:
     - draft_workflow_test.go#TestDraftOneStepSubmitRejectionReasonWithdrawAndDelete
   RS-05:
+    - entitlements_test.go#TestExistingRightsPreventPurchaseWhileDownloadEligibilityIsSuspended
     - entitlements_test.go#TestFourAccessSourceCombinations
     - entitlements_test.go#TestEntitlementSourcesCoverageExpiryRefundAndEligibility
   RS-06:

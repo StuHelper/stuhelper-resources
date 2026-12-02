@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -299,6 +300,53 @@ func TestPurchaseAndDownloadConditionsAreIndependent(t *testing.T) {
 	must(t, h.db.QueryRow("SELECT count(*) FROM resources.purchases WHERE id='independent' AND data->>'revoked'='false'").Scan(&n))
 	if n != 1 {
 		t.Fatal("qualification change removed purchase", n)
+	}
+}
+
+func TestExistingRightsPreventPurchaseWhileDownloadEligibilityIsSuspended(t *testing.T) {
+	for _, source := range []string{"grant", "membership", "purchase"} {
+		t.Run(source, func(t *testing.T) {
+			h := newFixture(t)
+			item := h.publish(t, h.draft(t, source, "restricted"))
+			now := h.clock.Now()
+			switch source {
+			case "grant":
+				expires := now.Add(time.Hour)
+				_, err := h.s.PutGrant(h.ctx, manager, item.ID, "grant", "grant", r.GrantWrite{SubjectKey: reader.Key(), ExpiresAt: &expires})
+				must(t, err)
+			case "membership":
+				_, err := h.s.PutCoverage(h.ctx, global, "plan", "plan", r.Coverage{PlanID: "plan", Rules: []r.CoverageRule{{SchoolID: "school"}}})
+				must(t, err)
+				must(t, h.billing(t, "membership", "billing.membership.changed.v1", "member", r.Membership{
+					Owner: reader, PlanID: "plan", ValidFrom: now, ValidUntil: now.Add(time.Hour), Revision: 1,
+				}))
+			case "purchase":
+				h.purchase(t, item.ID, "order", 1, false)
+			}
+
+			h.auth.set(reader.Key()+":download.restricted", true)
+			decision, err := h.s.UnlockEligibility(h.ctx, reader, item.ID)
+			must(t, err)
+			if decision.Eligible || !decision.HasAccess || decision.Reason != "already_entitled" {
+				t.Fatalf("download suspension exposed another purchase: %+v", decision)
+			}
+			view, err := h.s.Get(h.ctx, reader, item.ID)
+			must(t, err)
+			if view.DownloadAllowed || view.UnlockReason != "already_entitled" || slices.Contains(view.AvailableMethods, "purchase") {
+				t.Fatalf("detail advertised an unavailable action: %+v", view)
+			}
+
+			if source == "purchase" {
+				h.purchase(t, item.ID, "order", 2, true)
+			} else {
+				h.clock.Add(time.Hour)
+			}
+			decision, err = h.s.UnlockEligibility(h.ctx, reader, item.ID)
+			must(t, err)
+			if !decision.Eligible || decision.HasAccess || decision.Reason != "eligible" {
+				t.Fatalf("expired or refunded rights still blocked purchase: %+v", decision)
+			}
+		})
 	}
 }
 
