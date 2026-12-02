@@ -237,7 +237,9 @@ func (s *Service) executeJob(ctx context.Context, job Job) (jobResult, error) {
 		if e != nil {
 			return result, e
 		}
-		result.externalID, e = s.deps.Moderation.Request(ctx, job.ID, request.VersionID, request.Reporter, request.Request)
+		result.externalID, e = s.deps.Moderation.Request(ctx, job.ID, RequestDelivery{
+			VersionID: request.VersionID, ReceiptID: request.Receipt.ID, Reporter: request.Reporter, Request: request.Request,
+		})
 		if e == nil && !validID(result.externalID) {
 			e = ErrUnavailable
 		}

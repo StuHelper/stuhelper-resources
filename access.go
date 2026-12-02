@@ -176,6 +176,9 @@ func (s *Service) Get(ctx context.Context, p Principal, id string) (Resource, er
 	return s.evaluatePreloadedRecord(ctx, p, r, activeV, proposalV, nil, nil, false, true)
 }
 func populateAdminOperation(tx Transaction, r Record, out *Resource) error {
+	if out.OperationErrorCode == ErrPublicationFailed.Error() {
+		return nil
+	}
 	cleanup, err := tx.FailedCleanupJob(r.ID)
 	if err == nil {
 		out.OperationState = cleanup.State
@@ -1063,6 +1066,15 @@ func (s *Service) CreateRequest(ctx context.Context, p Principal, id, key string
 			return nil, ErrDenied
 		}
 		versionID := latest.ActiveID
+		if in.Kind == "appeal" && latest.ProposalID != "" {
+			proposal, err := tx.Version(latest.ProposalID)
+			if err != nil {
+				return nil, err
+			}
+			if proposal.Version.State == "rejected" && proposal.ModerationTaskID == in.PreviousTaskID {
+				versionID = proposal.Version.ID
+			}
+		}
 		if versionID == "" {
 			versionID = latest.ProposalID
 		}

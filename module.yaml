@@ -74,6 +74,7 @@ scenario_tests:
     - integration_test.go#TestInitialCategoriesMigrationPreservesOperatorChanges
   RES-02:
     - integration_test.go#TestPublicationContinuityAndStaleReview
+    - draft_workflow_test.go#TestDraftOneStepSubmitRejectionReasonWithdrawAndDelete
     - publish_release_test.go#TestTemporaryBlockKeepsPendingReviewRecoverable
     - publish_release_test.go#TestPublishMediaReferenceReleasedOnConcurrentTaxonomyChangeBlockAndFailedReleaseRequeue
     - publish_release_test.go#TestBlockedApprovedProposalRestartsWithFreshOperationAndSourceRetention
@@ -91,6 +92,8 @@ scenario_tests:
     - idempotency_guards_test.go#TestIdempotencyGuardsConcurrentRequestPinningAndConfigValidation
   RES-06:
     - integration_test.go#TestDirectoryPackagesOmitUnauthorizedAndRecheckRights
+  RES-28:
+    - review_policy_test.go#TestSensitiveResourceSubmissionLeavesExistingDraftsAndReviewQueueUnchanged
   RES-07:
     - integration_test.go#TestOriginConsentAndRequestsUseOutbox
     - draft_workflow_test.go#TestTermsRotationRequiresCurrentOriginalConsentForDraftSubmission
@@ -124,6 +127,7 @@ scenario_tests:
   RES-13:
     - references_test.go#TestOwnResourceNamesRequireUploadOwnershipAndKeepContentPrivate
     - references_test.go#TestComplaintReceiptsOmitTargetBeforeAndAfterAdmissionChanges
+    - references_test.go#TestAccessibleRequestReceiptsRequireOwnershipAndCurrentPermission
     - complaint_category_test.go#TestComplaintMigrationPreservesEvidenceAndRedactsOldReceipts
     - favorites_access_test.go#TestVisibleResourceIDsFollowCurrentDiscoveryAndSchool
     - utf8_collation_test.go#TestUTF8CollationDatabasePreservesByteOrderForReferencesAndPagination

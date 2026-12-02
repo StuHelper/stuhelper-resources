@@ -7,6 +7,7 @@ import (
 	r "github.com/StuHelper/stuhelper-resources"
 	"github.com/StuHelper/stuhelper-resources/httpapi"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -99,5 +100,33 @@ func TestComplaintReceiptsOmitTargetBeforeAndAfterAdmissionChanges(t *testing.T)
 		if strings.Contains(string(raw), `"`+key+`"`) {
 			t.Fatal("receipt exposes content", key)
 		}
+	}
+}
+
+func TestAccessibleRequestReceiptsRequireOwnershipAndCurrentPermission(t *testing.T) {
+	h := newFixture(t)
+	item := h.publish(t, h.draft(t, "notified-receipts", "restricted"))
+	complaint, err := h.s.CreateRequest(h.ctx, reader, item.ID, "private-complaint", r.Request{
+		Kind: "complaint", Category: "copyright", Reason: "Example", Contact: "Example", Evidence: []string{"Example"},
+	})
+	must(t, err)
+	withdrawal, err := h.s.CreateRequest(h.ctx, uploader, item.ID, "own-removal", r.Request{Kind: "withdrawal", Reason: "Remove this resource"})
+	must(t, err)
+	ids := []string{withdrawal.ID, "missing", complaint.ID, complaint.ID}
+	got, err := h.s.AccessibleRequestReceipts(h.ctx, reader, ids)
+	must(t, err)
+	if !slices.Equal(got, []string{complaint.ID}) {
+		t.Fatalf("wrong reader receipt references: %v", got)
+	}
+	got, err = h.s.AccessibleRequestReceipts(h.ctx, uploader, ids)
+	must(t, err)
+	if !slices.Equal(got, []string{withdrawal.ID}) {
+		t.Fatalf("content owner received a foreign receipt: %v", got)
+	}
+	h.auth.set(reader.Key()+":request", true)
+	got, err = h.s.AccessibleRequestReceipts(h.ctx, reader, ids)
+	must(t, err)
+	if len(got) != 0 {
+		t.Fatal("permission withdrawal left the receipt link visible", got)
 	}
 }

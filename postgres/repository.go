@@ -359,6 +359,28 @@ func (t *transaction) Requests(p resources.Principal, n int, after string) ([]re
 	return list[resources.RequestRecord](t, `SELECT data FROM resources.requests WHERE data->'Reporter'=$1::jsonb AND id COLLATE "C">$2 ORDER BY id COLLATE "C" LIMIT $3`, string(encoded), after, n)
 }
 
+func (t *transaction) RequestScopes(p resources.Principal, ids []string) (map[string]string, error) {
+	encoded, err := json.Marshal(p)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT q.id,r.school_id FROM resources.requests q
+		JOIN resources.records r ON r.id=q.resource_id WHERE q.id=ANY($1::text[]) AND q.data->'Reporter'=$2::jsonb`, ids, string(encoded))
+	if err != nil {
+		return nil, safe(err)
+	}
+	defer rows.Close()
+	out := make(map[string]string, len(ids))
+	for rows.Next() {
+		var id, school string
+		if err := rows.Scan(&id, &school); err != nil {
+			return nil, safe(err)
+		}
+		out[id] = school
+	}
+	return out, safe(rows.Err())
+}
+
 func (t *transaction) DeleteDraftRecord(v resources.Record) error {
 	var linked bool
 	e := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT 1 FROM resources.requests WHERE resource_id=$1) OR EXISTS(SELECT 1 FROM resources.grants WHERE resource_id=$1) OR EXISTS(SELECT 1 FROM resources.purchases WHERE resource_id=$1)

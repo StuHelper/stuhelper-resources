@@ -170,6 +170,11 @@ func (s *Service) CreateDraft(ctx context.Context, p Principal, key string, in D
 	if e := s.validateDraft(ctx, in.Metadata); e != nil {
 		return out, e
 	}
+	if in.Submit {
+		if err := s.checkReviewPolicy(ctx, in.Metadata); err != nil {
+			return out, err
+		}
+	}
 	if in.Metadata.Origin.VerifiedInstructor {
 		if e := s.verifyInstructor(ctx, p, in.Metadata.Associations); e != nil {
 			return out, e
@@ -368,6 +373,11 @@ func (s *Service) UpdateDraft(ctx context.Context, p Principal, id, key string, 
 	}
 	if e = s.validateDraft(ctx, in.Metadata); e != nil {
 		return out, e
+	}
+	if in.Submit {
+		if err := s.checkReviewPolicy(ctx, in.Metadata); err != nil {
+			return out, err
+		}
 	}
 	if ownerWrite && in.Metadata.Origin.VerifiedInstructor {
 		if e = s.verifyInstructor(ctx, p, in.Metadata.Associations); e != nil {
@@ -629,20 +639,34 @@ func (s *Service) Submit(ctx context.Context, p Principal, id, key string, in Co
 	if e != nil {
 		return out, e
 	}
-	if r.ProposalID != "" && r.Owner == p {
-		pv, e := s.version(ctx, r.ProposalID)
-		if e != nil {
-			return out, e
-		}
-		if pv.Version.Metadata.Origin.VerifiedInstructor {
-			if e = s.verifyInstructor(ctx, p, pv.Version.Metadata.Associations); e != nil {
-				return out, e
-			}
-		}
-	}
+	s = s.withRequestAuthority()
 	action := "upload"
 	if r.Owner != p {
 		action = "manage"
+	}
+	if err := s.auth(ctx, p, action, r.SchoolID); err != nil {
+		return out, err
+	}
+	if hit, err := s.precheckReplay(ctx, p, action, id, key, in, &out); hit || err != nil {
+		return out, err
+	}
+	if r.Revision != in.Revision || r.ProposalID == "" || r.State == "blocked" {
+		return out, ErrConflict
+	}
+	proposal, err := s.version(ctx, r.ProposalID)
+	if err != nil {
+		return out, err
+	}
+	if proposal.Version.State != "draft" || proposal.Version.File == nil {
+		return out, ErrConflict
+	}
+	if r.Owner == p && proposal.Version.Metadata.Origin.VerifiedInstructor {
+		if err := s.verifyInstructor(ctx, p, proposal.Version.Metadata.Associations); err != nil {
+			return out, err
+		}
+	}
+	if err := s.checkReviewPolicy(ctx, proposal.Version.Metadata); err != nil {
+		return out, err
 	}
 	returnOut := func(tx Transaction) (any, error) {
 		if e := checkTxOwnerActive(tx, p); e != nil {
@@ -699,6 +723,20 @@ func (s *Service) Submit(ctx context.Context, p Principal, id, key string, in Co
 	e = s.mutationWithBudget(ctx, p, action, r.SchoolID, key, id, in, &mutationBudget{addJob: true}, returnOut, &out)
 	return out, e
 }
+
+func (s *Service) checkReviewPolicy(ctx context.Context, metadata Metadata) error {
+	work, cancel := context.WithTimeout(ctx, s.cfg.OperationTimeout)
+	defer cancel()
+	blocked, err := s.deps.Moderation.Check(work, metadata.Associations.SchoolID, metadata.Title, metadata.Description)
+	if err != nil {
+		return normalizeDepError(ctx, err)
+	}
+	if blocked {
+		return ErrSensitiveContent
+	}
+	return nil
+}
+
 func (s *Service) WithdrawProposal(ctx context.Context, p Principal, id, key string, in Command) (Resource, error) {
 	var out Resource
 	if !p.Valid() {

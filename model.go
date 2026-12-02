@@ -24,6 +24,7 @@ var (
 	ErrReviewSuperseded   = errors.New("resource_version_superseded")
 	ErrPublicationPending = errors.New("resources_publication_pending")
 	ErrPublicationFailed  = errors.New("resources_publication_failed")
+	ErrSensitiveContent   = errors.New("resources_sensitive_content")
 	ErrUnavailable        = errors.New("resources_unavailable")
 	ErrCapacity           = errors.New("resources_capacity_exceeded")
 )
@@ -427,11 +428,17 @@ type ReviewWithdrawal struct {
 	Owner               Principal
 	SubmittedRevision   int64
 }
+type RequestDelivery struct {
+	VersionID, ReceiptID string
+	Reporter             Principal
+	Request              Request
+}
 type Moderation interface {
+	Check(ctx context.Context, school, title, description string) (blocked bool, err error)
 	Status(context.Context, Principal, string) (RequestStatus, error)
 	Submit(context.Context, string, ReviewSubmission) (string, error)
 	Withdraw(context.Context, string, ReviewWithdrawal) error
-	Request(context.Context, string, string, Principal, Request) (string, error)
+	Request(context.Context, string, RequestDelivery) (string, error)
 }
 type RequestStatus struct {
 	State, Reason string
@@ -550,6 +557,7 @@ type Transaction interface {
 	SavePackage(PackageRecord) error
 	Request(string) (RequestRecord, error)
 	Requests(Principal, int, string) ([]RequestRecord, error)
+	RequestScopes(Principal, []string) (map[string]string, error)
 	SaveRequest(RequestRecord) error
 	Job(string) (Job, error)
 	SaveJob(Job) error

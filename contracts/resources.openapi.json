@@ -6008,15 +6008,16 @@
               "working",
               "failed"
             ],
-            "description": "Scoped administrator view only: current background review or publication job state for the active proposal."
+            "description": "Current background review or publication state for scoped administrators. The owner can see when an approved proposal failed delivery."
           },
           "operation_error_code": {
             "type": "string",
             "enum": [
               "resources_dependency_pending",
-              "resources_dependency_failed"
+              "resources_dependency_failed",
+              "resources_publication_failed"
             ],
-            "description": "Scoped administrator view only: sanitized error code of the active proposal background job."
+            "description": "Sanitized background operation error for scoped administrators or a delivery failure for the proposal owner."
           }
         },
         "required": [

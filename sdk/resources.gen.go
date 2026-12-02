@@ -318,6 +318,7 @@ func (e ResourceMissingConditions) Valid() bool {
 const (
 	ResourcesDependencyFailed  ResourceOperationErrorCode = "resources_dependency_failed"
 	ResourcesDependencyPending ResourceOperationErrorCode = "resources_dependency_pending"
+	ResourcesPublicationFailed ResourceOperationErrorCode = "resources_publication_failed"
 )
 
 // Valid indicates whether the value is a known member of the ResourceOperationErrorCode enum.
@@ -326,6 +327,8 @@ func (e ResourceOperationErrorCode) Valid() bool {
 	case ResourcesDependencyFailed:
 		return true
 	case ResourcesDependencyPending:
+		return true
+	case ResourcesPublicationFailed:
 		return true
 	default:
 		return false
@@ -1167,10 +1170,10 @@ type Resource struct {
 	Id                string                       `json:"id"`
 	MissingConditions *[]ResourceMissingConditions `json:"missing_conditions,omitempty"`
 
-	// OperationErrorCode Scoped administrator view only: sanitized error code of the active proposal background job.
+	// OperationErrorCode Sanitized background operation error for scoped administrators or a delivery failure for the proposal owner.
 	OperationErrorCode *ResourceOperationErrorCode `json:"operation_error_code,omitempty"`
 
-	// OperationState Scoped administrator view only: current background review or publication job state for the active proposal.
+	// OperationState Current background review or publication state for scoped administrators. The owner can see when an approved proposal failed delivery.
 	OperationState        *ResourceOperationState          `json:"operation_state,omitempty"`
 	Owned                 bool                             `json:"owned"`
 	Proposal              *Version                         `json:"proposal,omitempty"`
@@ -1187,10 +1190,10 @@ type ResourceAvailableMethods string
 // ResourceMissingConditions defines model for Resource.MissingConditions.
 type ResourceMissingConditions string
 
-// ResourceOperationErrorCode Scoped administrator view only: sanitized error code of the active proposal background job.
+// ResourceOperationErrorCode Sanitized background operation error for scoped administrators or a delivery failure for the proposal owner.
 type ResourceOperationErrorCode string
 
-// ResourceOperationState Scoped administrator view only: current background review or publication job state for the active proposal.
+// ResourceOperationState Current background review or publication state for scoped administrators. The owner can see when an approved proposal failed delivery.
 type ResourceOperationState string
 
 // ResourceState defines model for Resource.State.

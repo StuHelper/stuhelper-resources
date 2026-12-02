@@ -832,15 +832,15 @@ export interface components {
             available_methods?: ("download" | "purchase")[];
             unlock_reason?: string;
             /**
-             * @description Scoped administrator view only: current background review or publication job state for the active proposal.
+             * @description Current background review or publication state for scoped administrators. The owner can see when an approved proposal failed delivery.
              * @enum {string}
              */
             operation_state?: "pending" | "working" | "failed";
             /**
-             * @description Scoped administrator view only: sanitized error code of the active proposal background job.
+             * @description Sanitized background operation error for scoped administrators or a delivery failure for the proposal owner.
              * @enum {string}
              */
-            operation_error_code?: "resources_dependency_pending" | "resources_dependency_failed";
+            operation_error_code?: "resources_dependency_pending" | "resources_dependency_failed" | "resources_publication_failed";
         };
         ResourcePage: {
             items: components["schemas"]["Resource"][];

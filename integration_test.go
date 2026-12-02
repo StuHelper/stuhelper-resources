@@ -175,8 +175,16 @@ type moderation struct {
 	mu          sync.Mutex
 	items       map[string]resources.ReviewSubmission
 	withdrawals map[string]resources.ReviewWithdrawal
+	blockedTerm string
+	policyErr   error
 	requests    int
 	lastRequest resources.Request
+}
+
+func (m *moderation) Check(_ context.Context, _ string, title, description string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.blockedTerm != "" && strings.Contains(title+" "+description, m.blockedTerm), m.policyErr
 }
 
 func (m *moderation) Submit(_ context.Context, key string, in resources.ReviewSubmission) (string, error) {
@@ -194,11 +202,11 @@ func (m *moderation) Withdraw(_ context.Context, key string, in resources.Review
 	m.withdrawals[key] = in
 	return nil
 }
-func (m *moderation) Request(_ context.Context, key, id string, _ resources.Principal, in resources.Request) (string, error) {
+func (m *moderation) Request(_ context.Context, key string, in resources.RequestDelivery) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.requests++
-	m.lastRequest = in
+	m.lastRequest = in.Request
 	return "request-" + key[:12], nil
 }
 
