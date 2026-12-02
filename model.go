@@ -15,14 +15,15 @@ import (
 )
 
 var (
-	ErrRateLimited     = errors.New("rate_limited")
-	ErrInput           = errors.New("resources_invalid_input")
-	ErrUnauthenticated = errors.New("resources_authentication_required")
-	ErrDenied          = errors.New("resources_permission_denied")
-	ErrNotFound        = errors.New("resources_not_found")
-	ErrConflict        = errors.New("resources_conflict")
-	ErrUnavailable     = errors.New("resources_unavailable")
-	ErrCapacity        = errors.New("resources_capacity_exceeded")
+	ErrRateLimited      = errors.New("rate_limited")
+	ErrInput            = errors.New("resources_invalid_input")
+	ErrUnauthenticated  = errors.New("resources_authentication_required")
+	ErrDenied           = errors.New("resources_permission_denied")
+	ErrNotFound         = errors.New("resources_not_found")
+	ErrConflict         = errors.New("resources_conflict")
+	ErrReviewSuperseded = errors.New("resource_version_superseded")
+	ErrUnavailable      = errors.New("resources_unavailable")
+	ErrCapacity         = errors.New("resources_capacity_exceeded")
 )
 
 type Principal struct {

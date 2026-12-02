@@ -3644,7 +3644,7 @@
             }
           },
           "409": {
-            "description": "Revision, policy or idempotency conflict",
+            "description": "Authorized version has been replaced (resource_version_superseded)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3676,10 +3676,11 @@
         }
       }
     },
-    "/api/v1/resources/review/{version}/file": {
+    "/api/v1/resources/review/{version}/reference": {
       "get": {
-        "operationId": "DownloadReviewFile",
-        "summary": "Download quarantined file for an authorized current review",
+        "operationId": "GetOwnReviewReference",
+        "summary": "Resolve a resource review version to its owner’s resource",
+        "description": "Requires the current owner and request access. The reference stays available for a retained earlier version. Foreign and unknown references return the same response.",
         "parameters": [
           {
             "name": "version",
@@ -3693,9 +3694,129 @@
         ],
         "responses": {
           "200": {
-            "description": "Authorized complete file or archive",
+            "description": "Authorized resource ID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnReviewReference"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/resources/review/{version}/file": {
+      "get": {
+        "operationId": "DownloadReviewFile",
+        "summary": "Download or preview the exact authorized current review file",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "preview",
+            "in": "query",
+            "description": "Use 1 for an inline PDF or raster preview. Other files are available as attachments.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized complete file or archive; explicitly requested safe previews use their verified media type.",
             "content": {
               "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/gif": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/webp": {
                 "schema": {
                   "type": "string",
                   "format": "binary"
@@ -3744,7 +3865,7 @@
             }
           },
           "409": {
-            "description": "Revision, policy or idempotency conflict",
+            "description": "Authorized version has been replaced (resource_version_superseded)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5505,7 +5626,9 @@
         "properties": {
           "document_id": {
             "type": "string",
-            "enum": ["upload-license"],
+            "enum": [
+              "upload-license"
+            ],
             "description": "The server records this identifier when validating original-upload consent against managed legal documents. Clients may omit it on writes. Older records may omit it."
           },
           "accepted": {
@@ -6392,7 +6515,9 @@
         "properties": {
           "document_id": {
             "type": "string",
-            "enum": ["upload-license"],
+            "enum": [
+              "upload-license"
+            ],
             "description": "Document identifier for a managed original-upload license."
           },
           "version": {
@@ -6844,6 +6969,19 @@
           "author_update",
           "other"
         ]
+      },
+      "OwnReviewReference": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "resource_id"
+        ],
+        "properties": {
+          "resource_id": {
+            "type": "string",
+            "maxLength": 128
+          }
+        }
       }
     },
     "securitySchemes": {

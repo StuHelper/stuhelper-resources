@@ -31,9 +31,35 @@ func (s *Service) InspectReview(ctx context.Context, p Principal, versionID stri
 		return out, e
 	}
 	if r.ProposalID != versionID && r.ActiveID != versionID {
-		return out, ErrConflict
+		return out, ErrReviewSuperseded
 	}
 	return Inspection{ResourceID: r.ID, VersionID: versionID, SchoolID: r.SchoolID, Owner: r.Owner.Key(), Title: v.Version.Metadata.Title, Description: v.Version.Metadata.Description, State: v.Version.State, Revision: r.Revision, Visible: r.ActiveID == versionID && r.State == "published"}, nil
+}
+
+// OwnReviewReference returns a stable item reference for an owner's review
+// receipt. A retained old version may refer to the same owner-facing item.
+func (s *Service) OwnReviewReference(ctx context.Context, p Principal, versionID string) (string, error) {
+	if !p.Valid() {
+		return "", ErrUnauthenticated
+	}
+	if !validID(versionID) {
+		return "", ErrInput
+	}
+	version, err := s.version(ctx, versionID)
+	if err != nil {
+		return "", err
+	}
+	resource, err := s.record(ctx, version.ResourceID)
+	if err != nil {
+		return "", err
+	}
+	if resource.Owner != p {
+		return "", ErrNotFound
+	}
+	if err := s.auth(ctx, p, "request", resource.SchoolID); err != nil {
+		return "", err
+	}
+	return resource.ID, nil
 }
 
 type FileBinding struct{ VersionID, MediaVersionID, ReferenceID, PublicationID string }
@@ -177,6 +203,9 @@ func (s *Service) ReviewResource(ctx context.Context, p Principal, versionID str
 		record, e := tx.Record(v.ResourceID)
 		if e != nil {
 			return e
+		}
+		if record.ProposalID != versionID && record.ActiveID != versionID {
+			return ErrReviewSuperseded
 		}
 		out, e = ownerView(tx, record, p)
 		return e

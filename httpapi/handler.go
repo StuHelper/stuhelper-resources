@@ -178,6 +178,10 @@ func New(s *resources.Service, auth Authenticator) (http.Handler, error) {
 	h.mount(m, "GET /api/v1/resources/review/{version}", func(_ http.ResponseWriter, r *http.Request, p resources.Principal) (any, error) {
 		return s.ReviewResource(r.Context(), p, r.PathValue("version"))
 	})
+	h.mount(m, "GET /api/v1/resources/review/{version}/reference", func(_ http.ResponseWriter, r *http.Request, p resources.Principal) (any, error) {
+		id, err := s.OwnReviewReference(r.Context(), p, r.PathValue("version"))
+		return map[string]string{"resource_id": id}, err
+	})
 	h.mountStream(m, "GET /api/v1/resources/review/{version}/file", h.reviewDownload)
 	h.mount(m, "GET /api/v1/resources/items/{id}", func(_ http.ResponseWriter, r *http.Request, p resources.Principal) (any, error) {
 		return s.Get(r.Context(), p, r.PathValue("id"))
@@ -491,7 +495,7 @@ func failure(w http.ResponseWriter, reqID string, e error) {
 	for _, item := range []struct {
 		err    error
 		status int
-	}{{resources.ErrRateLimited, 429}, {resources.ErrInput, 400}, {resources.ErrUnauthenticated, 401}, {resources.ErrDenied, 403}, {resources.ErrNotFound, 404}, {resources.ErrConflict, 409}, {resources.ErrCapacity, 413}} {
+	}{{resources.ErrRateLimited, 429}, {resources.ErrInput, 400}, {resources.ErrUnauthenticated, 401}, {resources.ErrDenied, 403}, {resources.ErrNotFound, 404}, {resources.ErrConflict, 409}, {resources.ErrReviewSuperseded, 409}, {resources.ErrCapacity, 413}} {
 		if errors.Is(e, item.err) {
 			status, code = item.status, item.err.Error()
 			break
@@ -727,6 +731,15 @@ func (h *handler) reviewDownload(w http.ResponseWriter, req *http.Request, p res
 		return nil, resources.ErrNotFound
 	}
 	writer := &stream{w: w, kind: "application/octet-stream", name: version.File.Filename}
+	if req.URL.Query().Get("preview") == "1" {
+		switch version.File.ContentType {
+		case "application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp":
+			writer.inline = true
+			writer.kind = version.File.ContentType
+		default:
+			return nil, resources.ErrInput
+		}
+	}
 	e = h.s.DownloadReviewFile(req.Context(), p, version.ID, writer)
 	if e != nil && writer.written {
 		panic(http.ErrAbortHandler)

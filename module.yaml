@@ -115,6 +115,7 @@ scenario_tests:
     - collation_test.go#TestUTF8CollationPaginationAndOwnedReferences
   RES-11:
     - integration_test.go#TestReviewInspectionIsScopedAndGrantListsIdentifySubjects
+    - review_routes_test.go#TestReviewReferenceAndSafeFilePreview
   RES-12:
     - integration_test.go#TestCategoryReadsRequireContentAdmissionAndKeepScopedAdministration
     - taxonomy_directory_scope_test.go#TestCategoryOrderDirectoryAdminAndCoverageScope
