@@ -176,7 +176,7 @@ func (s *Service) Get(ctx context.Context, p Principal, id string) (Resource, er
 	return s.evaluatePreloadedRecord(ctx, p, r, activeV, proposalV, nil, nil, false, true)
 }
 func populateAdminOperation(tx Transaction, r Record, out *Resource) error {
-	cleanup, err := tx.FailedReleaseJob(r.ID)
+	cleanup, err := tx.FailedCleanupJob(r.ID)
 	if err == nil {
 		out.OperationState = cleanup.State
 		out.OperationErrorCode = cleanup.ErrorCode
@@ -278,6 +278,10 @@ func (s *Service) evaluatePreloadedRecord(ctx context.Context, p Principal, r Re
 	if privileged && proposalV != nil {
 		ver := proposalV.Version
 		out.Proposal = &ver
+		if proposalV.PublicationOutcome == publicationFailed {
+			out.OperationState = "failed"
+			out.OperationErrorCode = ErrPublicationFailed.Error()
+		}
 	}
 	needJob := isManager && (detail || out.Proposal != nil && (out.Proposal.State == "pending" || out.Proposal.State == "preparing"))
 	if closedOwners != nil && closedOwners[r.Owner.Key()] {

@@ -324,14 +324,14 @@ func (s *Service) applyProposalDecision(tx Transaction, r Record, v *VersionReco
 	if v.ResourceID != r.ID || r.ProposalID != in.VersionID || r.Revision != in.Revision || v.Version.State != "pending" || r.State == "blocked" {
 		return ErrConflict
 	}
-	if _, e := currentCategory(tx, v.Version.Metadata); e != nil {
-		return e
-	}
 	v.DecisionID = in.ID
 	v.DecisionRevision = in.Revision
 	v.Version.DecisionReason = sanitizeDecisionReason(in.Reason)
 	v.Version.State = "rejected"
 	if approve {
+		if _, e := currentCategory(tx, v.Version.Metadata); e != nil {
+			return e
+		}
 		v.Version.State = "preparing"
 		if e := s.queuePublish(tx, r.ID, *v); e != nil {
 			return e
@@ -428,14 +428,8 @@ func (s *Service) UpdateDraft(ctx context.Context, p Principal, id, key string, 
 		if proposal.Version.ID == "" || proposal.Version.State == "rejected" || proposal.Version.State == "pending" || proposal.Version.State == "preparing" {
 			previous := proposal
 			if previous.Version.ID != "" {
-				previous.Version.State = "superseded"
-				if e = tx.SaveVersion(previous); e != nil {
+				if e = s.supersedeProposal(tx, latest, previous); e != nil {
 					return nil, e
-				}
-				if previous.ReferenceID != "" {
-					if e = s.queue(tx, "release", id, previous.Version.ID, "", previous.ReferenceID); e != nil {
-						return nil, e
-					}
 				}
 			}
 			proposal = VersionRecord{ResourceID: id, Version: Version{ID: newID(), Number: latest.NextVersion, State: "draft", CreatedAt: s.now()}}
@@ -745,8 +739,7 @@ func (s *Service) WithdrawProposal(ctx context.Context, p Principal, id, key str
 		if previous.Version.State != "pending" {
 			return nil, ErrConflict
 		}
-		previous.Version.State = "superseded"
-		if e = tx.SaveVersion(previous); e != nil {
+		if e = s.supersedeProposal(tx, latest, previous); e != nil {
 			return nil, e
 		}
 		draft := VersionRecord{
@@ -775,6 +768,22 @@ func (s *Service) WithdrawProposal(ctx context.Context, p Principal, id, key str
 	}, &out)
 	return out, e
 }
+func (s *Service) supersedeProposal(tx Transaction, resource Record, version VersionRecord) error {
+	if version.Version.State == "pending" && version.ReviewRevision > 0 {
+		if err := s.queue(tx, "review_withdrawal", resource.ID, version.Version.ID, reviewJobID(resource.ID, version.Version.ID), ""); err != nil {
+			return err
+		}
+	}
+	version.Version.State = "superseded"
+	if version.PublicationOutcome == publicationPending {
+		version.PublicationOutcome = publicationFailed
+	}
+	if err := tx.SaveVersion(version); err != nil {
+		return err
+	}
+	return s.releaseVersionRefs(tx, resource.ID, &version, "")
+}
+
 func (s *Service) DeleteDraft(ctx context.Context, p Principal, id, key string, revision int64) (DeleteReceipt, error) {
 	var out DeleteReceipt
 	if !p.Valid() {

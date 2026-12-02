@@ -105,6 +105,8 @@ scenario_tests:
   RES-08:
     - integration_test.go#TestAmbiguousPublicationRecoveryAndRetryBudget
     - integration_test.go#TestModerationDeliveryReplayAfterPublicationAndStateChanges
+    - review_delivery_test.go#TestModerationApprovalWaitsForReplacementPublication
+    - review_delivery_test.go#TestRejectedProposalRestoresOnlyThroughItsAppeal
   RES-09:
     - integration_test.go#TestDatabaseIsolationAndAtomicAudit
   RES-10:
@@ -141,9 +143,9 @@ scenario_tests:
   RES-17:
     - integration_test.go#TestComplaintQuotaPreservesIdempotencyAndRejectsBeforeWriting
   RS-27:
-    - references_test.go#TestComplaintTitleSnapshotRequiresAdmissionAtSubmission
+    - references_test.go#TestComplaintReceiptsOmitTargetBeforeAndAfterAdmissionChanges
     - complaint_category_test.go#TestResourceComplaintCategoryHTTPAndDelivery
-    - complaint_category_test.go#TestLegacyComplaintCategoryMigrationPreservesReplay
+    - complaint_category_test.go#TestComplaintMigrationPreservesEvidenceAndRedactsOldReceipts
   RES-23:
     - observability_prune_test.go#TestPruningUsesCompletionTimeAndSkipsRenewingWindows
     - observability_prune_test.go#TestRequestIDCorrelationOperationalReadinessStatsAndBoundedPruning

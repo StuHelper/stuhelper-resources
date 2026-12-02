@@ -201,8 +201,8 @@ func (t *transaction) SaveRequest(v resources.RequestRecord) error {
 func (t *transaction) Job(id string) (resources.Job, error) {
 	return read[resources.Job](t, `SELECT data FROM resources.jobs WHERE id=$1`, id)
 }
-func (t *transaction) FailedReleaseJob(resourceID string) (resources.Job, error) {
-	return read[resources.Job](t, `SELECT data FROM resources.jobs WHERE data->>'ResourceID'=$1 AND data->>'Kind' IN ('release','retire_publication') AND state='failed' ORDER BY available_at,id LIMIT 1`, resourceID)
+func (t *transaction) FailedCleanupJob(resourceID string) (resources.Job, error) {
+	return read[resources.Job](t, `SELECT data FROM resources.jobs WHERE data->>'ResourceID'=$1 AND data->>'Kind' IN ('release','retire_publication','review_withdrawal') AND state='failed' ORDER BY available_at,id LIMIT 1`, resourceID)
 }
 func (t *transaction) SaveJob(v resources.Job) error {
 	return t.save(`INSERT INTO resources.jobs(id,state,available_at,lease_until,completed_at,data) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO UPDATE SET state=excluded.state,available_at=excluded.available_at,lease_until=excluded.lease_until,completed_at=excluded.completed_at,data=excluded.data`, v, v.ID, v.State, v.AvailableAt, v.LeaseUntil, v.CompletedAt)
@@ -362,7 +362,7 @@ func (t *transaction) Requests(p resources.Principal, n int, after string) ([]re
 func (t *transaction) DeleteDraftRecord(v resources.Record) error {
 	var linked bool
 	e := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT 1 FROM resources.requests WHERE resource_id=$1) OR EXISTS(SELECT 1 FROM resources.grants WHERE resource_id=$1) OR EXISTS(SELECT 1 FROM resources.purchases WHERE resource_id=$1)
- OR EXISTS(SELECT 1 FROM resources.jobs WHERE data->>'ResourceID'=$1 AND data->>'Kind' IN ('publish','release') AND state <> 'done')`, v.ID).Scan(&linked)
+ OR EXISTS(SELECT 1 FROM resources.jobs WHERE data->>'ResourceID'=$1 AND data->>'Kind' IN ('publish','release','review_withdrawal') AND state <> 'done')`, v.ID).Scan(&linked)
 	if e != nil {
 		return safe(e)
 	}

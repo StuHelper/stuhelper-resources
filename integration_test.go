@@ -174,6 +174,7 @@ func (f *files) Archive(_ context.Context, _ resources.Principal, items []resour
 type moderation struct {
 	mu          sync.Mutex
 	items       map[string]resources.ReviewSubmission
+	withdrawals map[string]resources.ReviewWithdrawal
 	requests    int
 	lastRequest resources.Request
 }
@@ -183,6 +184,15 @@ func (m *moderation) Submit(_ context.Context, key string, in resources.ReviewSu
 	defer m.mu.Unlock()
 	m.items[key] = in
 	return "task-" + key[:12], nil
+}
+func (m *moderation) Withdraw(_ context.Context, key string, in resources.ReviewWithdrawal) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.withdrawals == nil {
+		m.withdrawals = map[string]resources.ReviewWithdrawal{}
+	}
+	m.withdrawals[key] = in
+	return nil
 }
 func (m *moderation) Request(_ context.Context, key, id string, _ resources.Principal, in resources.Request) (string, error) {
 	m.mu.Lock()
@@ -707,7 +717,9 @@ func TestModerationDeliveryReplayAfterPublicationAndStateChanges(t *testing.T) {
 	must(t, e)
 	decision := resources.Decision{ID: "trusted-decision", VersionID: submitted.Proposal.ID, Revision: submitted.Revision, Action: "publish", Reason: "Reviewed"}
 	_, e = h.s.ApplyContentDecision(h.ctx, manager, decision)
-	must(t, e)
+	if !errors.Is(e, resources.ErrPublicationPending) {
+		t.Fatal("publication decision did not enter pending delivery", e)
+	}
 	h.drain(t)
 	result, e := h.s.ApplyContentDecision(h.ctx, manager, decision)
 	must(t, e)
