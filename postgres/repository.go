@@ -429,9 +429,13 @@ func (t *transaction) RetainsSource(mediaVersionID string) (bool, error) {
 	var keep bool
 	err := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS (
         SELECT 1 FROM resources.versions v JOIN resources.records r ON r.id=v.resource_id
-        WHERE v.data->'Version'->'file'->>'version_id'=$1 AND r.data->>'ProposalID'=v.id
-        AND v.data->'Version'->>'state' IN ('pending','preparing')
-        AND (r.state='blocked' OR COALESCE((v.data->>'RestoreRevision')::bigint,0)>0)
+        WHERE (v.data->'Version'->'file'->>'version_id'=$1
+            OR v.data->'Version'->'files' @> jsonb_build_array(jsonb_build_object('version_id',$1::text)))
+        AND r.proposal_id=v.id
+        AND v.data->'Version'->>'state' IN ('draft','pending','preparing')
+        AND (v.data->>'RetainAttachments'='true'
+            OR (v.data->'Version'->>'state' IN ('pending','preparing')
+                AND (r.state='blocked' OR COALESCE((v.data->>'RestoreRevision')::bigint,0)>0)))
     )`, mediaVersionID).Scan(&keep)
 	return keep, safe(err)
 }

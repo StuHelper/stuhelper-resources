@@ -807,6 +807,9 @@ type Capabilities struct {
 	MaxPackageBytes int64    `json:"max_package_bytes"`
 	MaxPackageFiles int64    `json:"max_package_files"`
 
+	// MaxResourceFiles Maximum attachments on one resource version. Returned for attachment-aware clients.
+	MaxResourceFiles *int `json:"max_resource_files,omitempty"`
+
 	// PurchaseAvailable Resources supports purchase delivery. Backend must also check billing availability and merge prices.
 	PurchaseAvailable bool            `json:"purchase_available"`
 	Terms             Terms           `json:"terms"`
@@ -988,6 +991,15 @@ type File struct {
 type FileLink struct {
 	MediaVersionId string `json:"media_version_id"`
 	Revision       int64  `json:"revision"`
+}
+
+// FileSet defines model for FileSet.
+type FileSet struct {
+	MediaVersionIds []string `json:"media_version_ids"`
+	Revision        int64    `json:"revision"`
+
+	// Submit Submit the updated attachments for review in the same transaction.
+	Submit *bool `json:"submit,omitempty"`
 }
 
 // Grant defines model for Grant.
@@ -1269,15 +1281,18 @@ type Value struct {
 
 // Version defines model for Version.
 type Version struct {
-	Category       Category     `json:"category"`
-	CreatedAt      time.Time    `json:"created_at"`
-	DecisionReason *string      `json:"decision_reason,omitempty"`
-	File           *File        `json:"file,omitempty"`
-	Id             string       `json:"id"`
-	Metadata       Metadata     `json:"metadata"`
-	Number         int64        `json:"number"`
-	State          VersionState `json:"state"`
-	SubmittedAt    *time.Time   `json:"submitted_at,omitempty"`
+	Category       Category  `json:"category"`
+	CreatedAt      time.Time `json:"created_at"`
+	DecisionReason *string   `json:"decision_reason,omitempty"`
+	File           *File     `json:"file,omitempty"`
+
+	// Files Ordered attachments when a version contains multiple files. The first attachment is also returned in file.
+	Files       *[]File      `json:"files,omitempty"`
+	Id          string       `json:"id"`
+	Metadata    Metadata     `json:"metadata"`
+	Number      int64        `json:"number"`
+	State       VersionState `json:"state"`
+	SubmittedAt *time.Time   `json:"submitted_at,omitempty"`
 
 	// VerifiedInstructor Server-verified snapshot indicating the version was submitted by a verified instructor of the course.
 	VerifiedInstructor *bool `json:"verified_instructor,omitempty"`
@@ -1402,13 +1417,20 @@ type ApplyDecisionParams struct {
 
 // DownloadResourceParams defines parameters for DownloadResource.
 type DownloadResourceParams struct {
-	IfNoneMatch *string `json:"If-None-Match,omitempty"`
-	IfRange     *string `json:"If-Range,omitempty"`
-	Range       *string `json:"Range,omitempty"`
+	// FileVersionId Select one attachment in the authorized version. Defaults to its first attachment.
+	FileVersionId *string `form:"file_version_id,omitempty" json:"file_version_id,omitempty"`
+	IfNoneMatch   *string `json:"If-None-Match,omitempty"`
+	IfRange       *string `json:"If-Range,omitempty"`
+	Range         *string `json:"Range,omitempty"`
 }
 
 // AttachFileParams defines parameters for AttachFile.
 type AttachFileParams struct {
+	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
+// SetResourceFilesParams defines parameters for SetResourceFiles.
+type SetResourceFilesParams struct {
 	IdempotencyKey string `json:"Idempotency-Key"`
 }
 
@@ -1425,9 +1447,11 @@ type PutGrantParams struct {
 
 // PreviewResourceParams defines parameters for PreviewResource.
 type PreviewResourceParams struct {
-	IfNoneMatch *string `json:"If-None-Match,omitempty"`
-	IfRange     *string `json:"If-Range,omitempty"`
-	Range       *string `json:"Range,omitempty"`
+	// FileVersionId Select one attachment in the authorized version. Defaults to its first attachment.
+	FileVersionId *string `form:"file_version_id,omitempty" json:"file_version_id,omitempty"`
+	IfNoneMatch   *string `json:"If-None-Match,omitempty"`
+	IfRange       *string `json:"If-Range,omitempty"`
+	Range         *string `json:"Range,omitempty"`
 }
 
 // CreateRequestParams defines parameters for CreateRequest.
@@ -1558,6 +1582,9 @@ type RetryResourceRequestParams struct {
 type DownloadReviewFileParams struct {
 	// Preview Use 1 for an inline PDF or raster preview. Other files are available as attachments.
 	Preview *DownloadReviewFileParamsPreview `form:"preview,omitempty" json:"preview,omitempty"`
+
+	// FileVersionId Select one attachment in the authorized version. Defaults to its first attachment.
+	FileVersionId *string `form:"file_version_id,omitempty" json:"file_version_id,omitempty"`
 }
 
 // DownloadReviewFileParamsPreview defines parameters for DownloadReviewFile.
@@ -1583,6 +1610,9 @@ type ApplyDecisionJSONRequestBody = Decision
 
 // AttachFileJSONRequestBody defines body for AttachFile for application/json ContentType.
 type AttachFileJSONRequestBody = FileLink
+
+// SetResourceFilesJSONRequestBody defines body for SetResourceFiles for application/json ContentType.
+type SetResourceFilesJSONRequestBody = FileSet
 
 // PutGrantJSONRequestBody defines body for PutGrant for application/json ContentType.
 type PutGrantJSONRequestBody = GrantWrite
@@ -1852,6 +1882,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /api/v1/resources/items/{id}/file (the `AttachFile` operationId).
 	AttachFile(ctx context.Context, id string, params *AttachFileParams, body AttachFileJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetResourceFilesWithBody 直接添加、移除或替换资料文件
+	//
+	// 本人按当前资料修订提交完整的有序附件清单，沿用资料信息。可同时重新送审。已发布文件在新版本发布前继续可用。.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /api/v1/resources/items/{id}/files (the `SetResourceFiles` operationId).
+	SetResourceFilesWithBody(ctx context.Context, id string, params *SetResourceFilesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetResourceFiles 直接添加、移除或替换资料文件
+	//
+	// 本人按当前资料修订提交完整的有序附件清单，沿用资料信息。可同时重新送审。已发布文件在新版本发布前继续可用。.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /api/v1/resources/items/{id}/files (the `SetResourceFiles` operationId).
+	SetResourceFiles(ctx context.Context, id string, params *SetResourceFilesParams, body SetResourceFilesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListGrants ListGrants
 	//
@@ -2457,6 +2505,44 @@ func (c *Client) AttachFileWithBody(ctx context.Context, id string, params *Atta
 // Corresponds with POST /api/v1/resources/items/{id}/file (the `AttachFile` operationId).
 func (c *Client) AttachFile(ctx context.Context, id string, params *AttachFileParams, body AttachFileJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAttachFileRequest(c.Server, id, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetResourceFilesWithBody 直接添加、移除或替换资料文件
+//
+// 本人按当前资料修订提交完整的有序附件清单，沿用资料信息。可同时重新送审。已发布文件在新版本发布前继续可用。.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /api/v1/resources/items/{id}/files (the `SetResourceFiles` operationId).
+func (c *Client) SetResourceFilesWithBody(ctx context.Context, id string, params *SetResourceFilesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetResourceFilesRequestWithBody(c.Server, id, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetResourceFiles 直接添加、移除或替换资料文件
+//
+// 本人按当前资料修订提交完整的有序附件清单，沿用资料信息。可同时重新送审。已发布文件在新版本发布前继续可用。.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /api/v1/resources/items/{id}/files (the `SetResourceFiles` operationId).
+func (c *Client) SetResourceFiles(ctx context.Context, id string, params *SetResourceFilesParams, body SetResourceFilesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetResourceFilesRequest(c.Server, id, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -4223,6 +4309,33 @@ func NewDownloadResourceRequest(server string, id string, params *DownloadResour
 		return nil, err
 	}
 
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.FileVersionId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "file_version_id", *params.FileVersionId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
@@ -4306,6 +4419,66 @@ func NewAttachFileRequestWithBody(server string, id string, params *AttachFilePa
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Idempotency-Key", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewSetResourceFilesRequest calls the generic SetResourceFiles builder with application/json body
+func NewSetResourceFilesRequest(server string, id string, params *SetResourceFilesParams, body SetResourceFilesJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetResourceFilesRequestWithBody(server, id, params, "application/json", bodyReader)
+}
+
+// NewSetResourceFilesRequestWithBody constructs an http.Request for the SetResourceFiles method, with any body, and a specified content type
+func NewSetResourceFilesRequestWithBody(server string, id string, params *SetResourceFilesParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/resources/items/%s/files", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
@@ -4492,6 +4665,33 @@ func NewPreviewResourceRequest(server string, id string, params *PreviewResource
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.FileVersionId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "file_version_id", *params.FileVersionId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
@@ -5903,6 +6103,18 @@ func NewDownloadReviewFileRequest(server string, version string, params *Downloa
 
 		}
 
+		if params.FileVersionId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "file_version_id", *params.FileVersionId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if encoded := queryValues.Encode(); encoded != "" {
 			rawQueryFragments = append(rawQueryFragments, encoded)
 		}
@@ -6187,6 +6399,24 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /api/v1/resources/items/{id}/file (the `AttachFile` operationId).
 	AttachFileWithResponse(ctx context.Context, id string, params *AttachFileParams, body AttachFileJSONRequestBody, reqEditors ...RequestEditorFn) (*AttachFileResponse, error)
+
+	// SetResourceFilesWithBodyWithResponse 直接添加、移除或替换资料文件
+	//
+	// 本人按当前资料修订提交完整的有序附件清单，沿用资料信息。可同时重新送审。已发布文件在新版本发布前继续可用。.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /api/v1/resources/items/{id}/files (the `SetResourceFiles` operationId).
+	SetResourceFilesWithBodyWithResponse(ctx context.Context, id string, params *SetResourceFilesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetResourceFilesResponse, error)
+
+	// SetResourceFilesWithResponse 直接添加、移除或替换资料文件
+	//
+	// 本人按当前资料修订提交完整的有序附件清单，沿用资料信息。可同时重新送审。已发布文件在新版本发布前继续可用。.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /api/v1/resources/items/{id}/files (the `SetResourceFiles` operationId).
+	SetResourceFilesWithResponse(ctx context.Context, id string, params *SetResourceFilesParams, body SetResourceFilesJSONRequestBody, reqEditors ...RequestEditorFn) (*SetResourceFilesResponse, error)
 
 	// ListGrantsWithResponse ListGrants
 	//
@@ -8061,6 +8291,96 @@ func (r AttachFileResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r AttachFileResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetResourceFilesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Resource
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Problem
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Problem
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Problem
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Problem
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Problem
+	// JSON413 the response for an HTTP 413 `application/json` response
+	JSON413 *Problem
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetResourceFilesResponse) GetJSON200() *Resource {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SetResourceFilesResponse) GetJSON400() *Problem {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r SetResourceFilesResponse) GetJSON401() *Problem {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r SetResourceFilesResponse) GetJSON403() *Problem {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r SetResourceFilesResponse) GetJSON404() *Problem {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r SetResourceFilesResponse) GetJSON409() *Problem {
+	return r.JSON409
+}
+
+// GetJSON413 returns the response for an HTTP 413 `application/json` response
+func (r SetResourceFilesResponse) GetJSON413() *Problem {
+	return r.JSON413
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r SetResourceFilesResponse) GetJSON503() *Problem {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r SetResourceFilesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetResourceFilesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetResourceFilesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetResourceFilesResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -10404,6 +10724,36 @@ func (c *ClientWithResponses) AttachFileWithResponse(ctx context.Context, id str
 	return ParseAttachFileResponse(rsp)
 }
 
+// SetResourceFilesWithBodyWithResponse 直接添加、移除或替换资料文件
+//
+// 本人按当前资料修订提交完整的有序附件清单，沿用资料信息。可同时重新送审。已发布文件在新版本发布前继续可用。.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /api/v1/resources/items/{id}/files (the `SetResourceFiles` operationId).
+func (c *ClientWithResponses) SetResourceFilesWithBodyWithResponse(ctx context.Context, id string, params *SetResourceFilesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetResourceFilesResponse, error) {
+	rsp, err := c.SetResourceFilesWithBody(ctx, id, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetResourceFilesResponse(rsp)
+}
+
+// SetResourceFilesWithResponse 直接添加、移除或替换资料文件
+//
+// 本人按当前资料修订提交完整的有序附件清单，沿用资料信息。可同时重新送审。已发布文件在新版本发布前继续可用。.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /api/v1/resources/items/{id}/files (the `SetResourceFiles` operationId).
+func (c *ClientWithResponses) SetResourceFilesWithResponse(ctx context.Context, id string, params *SetResourceFilesParams, body SetResourceFilesJSONRequestBody, reqEditors ...RequestEditorFn) (*SetResourceFilesResponse, error) {
+	rsp, err := c.SetResourceFiles(ctx, id, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetResourceFilesResponse(rsp)
+}
+
 // ListGrantsWithResponse ListGrants
 //
 // Returns a wrapper object for the known response body format(s).
@@ -12204,6 +12554,81 @@ func ParseAttachFileResponse(rsp *http.Response) (*AttachFileResponse, error) {
 	}
 
 	response := &AttachFileResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Resource
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON413 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetResourceFilesResponse parses an HTTP response from a SetResourceFilesWithResponse call
+func ParseSetResourceFilesResponse(rsp *http.Response) (*SetResourceFilesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetResourceFilesResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}

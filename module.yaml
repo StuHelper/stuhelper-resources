@@ -157,6 +157,11 @@ scenario_tests:
     - dedup_instructor_test.go#TestCourseDuplicateDigestCheckAndVerifiedInstructorAttribution
   RES-18:
     - draft_workflow_test.go#TestDraftOneStepSubmitRejectionReasonWithdrawAndDelete
+  RES-29:
+    - attachments_test.go#TestFileSetReusesDraftAndResubmitsWithNewReview
+  RES-30:
+    - attachments_test.go#TestFileSetPublishesAllAttachmentsTogether
+    - attachments_test.go#TestAttachmentHTTPSelectionAndLegacyResponse
   RS-05:
     - entitlements_test.go#TestExistingRightsPreventPurchaseWhileDownloadEligibilityIsSuspended
     - entitlements_test.go#TestFourAccessSourceCombinations

@@ -150,6 +150,11 @@ type FileLink struct {
 	Revision       int64  `json:"revision"`
 	MediaVersionID string `json:"media_version_id"`
 }
+type FileSet struct {
+	Revision        int64    `json:"revision"`
+	MediaVersionIDs []string `json:"media_version_ids"`
+	Submit          bool     `json:"submit,omitempty"`
+}
 type Command struct {
 	Revision int64 `json:"revision"`
 }
@@ -166,6 +171,7 @@ type Version struct {
 	Metadata           Metadata   `json:"metadata"`
 	Category           Category   `json:"category"`
 	File               *File      `json:"file,omitempty"`
+	Files              []File     `json:"files,omitempty"`
 	State              string     `json:"state"`
 	DecisionReason     string     `json:"decision_reason,omitempty"`
 	SubmittedAt        *time.Time `json:"submitted_at,omitempty"`
@@ -207,6 +213,8 @@ type VersionRecord struct {
 	ResourceID              string
 	FileOwner               Principal
 	ReferenceID             string
+	FileReferences          map[string]string `json:",omitempty"`
+	RetainAttachments       bool              `json:",omitempty"`
 	ModerationTaskID        string
 	DecisionID              string
 	DecisionRevision        int64
@@ -368,6 +376,7 @@ type Capabilities struct {
 	Terms             Terms           `json:"terms"`
 	AllowedTypes      []string        `json:"allowed_types"`
 	MaxFileSize       int64           `json:"max_file_size"`
+	MaxResourceFiles  int             `json:"max_resource_files,omitempty"`
 	MaxPackageBytes   int64           `json:"max_package_bytes"`
 	MaxPackageFiles   int             `json:"max_package_files"`
 	PurchaseAvailable bool            `json:"purchase_available"`

@@ -3,7 +3,7 @@
   "info": {
     "title": "StuHelper Resources API",
     "version": "0.7.0",
-    "description": "Configurable resource taxonomy, reviewed publications, access grants and authorized packages. No provider identities or credentials."
+    "description": "Configurable resource taxonomy, reviewed publications, access grants and authorized packages. No provider identities or credentials. Send X-StuHelper-Resource-Files: 1 to include version attachments and the attachment limit in resource responses. Other clients receive the original first-file projection."
   },
   "paths": {
     "/api/v1/resources/capabilities": {
@@ -1332,6 +1332,125 @@
         }
       }
     },
+    "/api/v1/resources/items/{id}/files": {
+      "put": {
+        "operationId": "setResourceFiles",
+        "summary": "直接添加、移除或替换资料文件",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resource"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revision, policy or idempotency conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Configured resource limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileSet"
+              }
+            }
+          }
+        },
+        "description": "本人按当前资料修订提交完整的有序附件清单，沿用资料信息。可同时重新送审。已发布文件在新版本发布前继续可用。"
+      }
+    },
     "/api/v1/resources/items/{id}/submit": {
       "post": {
         "operationId": "SubmitResource",
@@ -2572,6 +2691,17 @@
               "type": "string",
               "maxLength": 256
             }
+          },
+          {
+            "name": "file_version_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "description": "Select one attachment in the authorized version. Defaults to its first attachment."
           }
         ],
         "responses": {
@@ -3780,6 +3910,17 @@
                 "1"
               ]
             }
+          },
+          {
+            "name": "file_version_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "description": "Select one attachment in the authorized version. Defaults to its first attachment."
           }
         ],
         "responses": {
@@ -4033,6 +4174,17 @@
               "type": "string",
               "maxLength": 256
             }
+          },
+          {
+            "name": "file_version_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "description": "Select one attachment in the authorized version. Defaults to its first attachment."
           }
         ],
         "responses": {
@@ -5871,6 +6023,15 @@
           "file": {
             "$ref": "#/components/schemas/File"
           },
+          "files": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 10,
+            "description": "Ordered attachments when a version contains multiple files. The first attachment is also returned in file.",
+            "items": {
+              "$ref": "#/components/schemas/File"
+            }
+          },
           "state": {
             "type": "string",
             "enum": [
@@ -6582,6 +6743,12 @@
             "items": {
               "$ref": "#/components/schemas/UploadProfile"
             }
+          },
+          "max_resource_files": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "description": "Maximum attachments on one resource version. Returned for attachment-aware clients."
           }
         },
         "required": [
@@ -6983,6 +7150,37 @@
             "maxLength": 128
           }
         }
+      },
+      "FileSet": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "media_version_ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "submit": {
+            "type": "boolean",
+            "description": "Submit the updated attachments for review in the same transaction."
+          }
+        },
+        "required": [
+          "revision",
+          "media_version_ids"
+        ]
       }
     },
     "securitySchemes": {
