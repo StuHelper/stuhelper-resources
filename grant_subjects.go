@@ -2,7 +2,7 @@ package resources
 
 import "context"
 
-func (s *Service) addGrantSubjects(ctx context.Context, grants []Grant) error {
+func (s *Service) addGrantSubjects(ctx context.Context, actor Principal, school string, grants []Grant) error {
 	if s.deps.GrantSubjects == nil || len(grants) == 0 {
 		return nil
 	}
@@ -21,7 +21,7 @@ func (s *Service) addGrantSubjects(ctx context.Context, grants []Grant) error {
 	}
 	work, cancel := context.WithTimeout(ctx, s.cfg.OperationTimeout)
 	defer cancel()
-	labels, err := s.deps.GrantSubjects.GrantSubjects(work, validSubjects)
+	labels, err := s.deps.GrantSubjects.GrantSubjects(work, actor, school, validSubjects)
 	if err != nil {
 		return ErrUnavailable
 	}

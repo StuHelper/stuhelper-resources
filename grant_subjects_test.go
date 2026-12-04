@@ -8,10 +8,10 @@ import (
 	resources "github.com/StuHelper/stuhelper-resources"
 )
 
-type grantDirectoryFunc func(context.Context, []resources.Principal) (map[resources.Principal]resources.GrantSubject, error)
+type grantDirectoryFunc func(context.Context, resources.Principal, string, []resources.Principal) (map[resources.Principal]resources.GrantSubject, error)
 
-func (f grantDirectoryFunc) GrantSubjects(ctx context.Context, subjects []resources.Principal) (map[resources.Principal]resources.GrantSubject, error) {
-	return f(ctx, subjects)
+func (f grantDirectoryFunc) GrantSubjects(ctx context.Context, actor resources.Principal, school string, subjects []resources.Principal) (map[resources.Principal]resources.GrantSubject, error) {
+	return f(ctx, actor, school, subjects)
 }
 
 func TestGrantListReadsCurrentSubjectLabelsOnlyAfterAuthorization(t *testing.T) {
@@ -22,9 +22,9 @@ func TestGrantListReadsCurrentSubjectLabelsOnlyAfterAuthorization(t *testing.T) 
 		must(t, err)
 	}
 	calls := 0
-	directory := grantDirectoryFunc(func(_ context.Context, subjects []resources.Principal) (map[resources.Principal]resources.GrantSubject, error) {
+	directory := grantDirectoryFunc(func(_ context.Context, actor resources.Principal, school string, subjects []resources.Principal) (map[resources.Principal]resources.GrantSubject, error) {
 		calls++
-		if len(subjects) != 2 || subjects[0] != reader || subjects[1] != uploader {
+		if actor != manager || school != "school" || len(subjects) != 2 || subjects[0] != reader || subjects[1] != uploader {
 			t.Fatalf("grant lookup targets: %+v", subjects)
 		}
 		return map[resources.Principal]resources.GrantSubject{reader: {Label: "访客昵称", ShortID: "p0123"}}, nil

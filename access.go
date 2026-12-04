@@ -1096,7 +1096,7 @@ func (s *Service) Grants(ctx context.Context, p Principal, id string, n int, aft
 	if e != nil {
 		return GrantPage{}, e
 	}
-	if e = s.addGrantSubjects(ctx, out.Items); e != nil {
+	if e = s.addGrantSubjects(ctx, p, r.SchoolID, out.Items); e != nil {
 		return GrantPage{}, e
 	}
 	if len(out.Items) == n {

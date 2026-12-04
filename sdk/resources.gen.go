@@ -1011,10 +1011,10 @@ type Grant struct {
 	// SubjectKey Opaque account reference for grant updates, provided only to grant administrators.
 	SubjectKey string `json:"subject_key"`
 
-	// SubjectLabel Current display name for the granted user, when known.
+	// SubjectLabel Current display name, when the granted user is visible in the caller's authorized scope.
 	SubjectLabel *string `json:"subject_label,omitempty"`
 
-	// SubjectShortId Public short identifier for the granted user, when known.
+	// SubjectShortId Public short identifier, when the granted user is visible in the caller's authorized scope.
 	SubjectShortId *string `json:"subject_short_id,omitempty"`
 }
 

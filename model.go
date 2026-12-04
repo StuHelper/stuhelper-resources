@@ -479,7 +479,7 @@ type GrantSubject struct {
 }
 
 type GrantSubjectDirectory interface {
-	GrantSubjects(context.Context, []Principal) (map[Principal]GrantSubject, error)
+	GrantSubjects(context.Context, Principal, string, []Principal) (map[Principal]GrantSubject, error)
 }
 
 type Dependencies struct {

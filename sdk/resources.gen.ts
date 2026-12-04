@@ -998,9 +998,9 @@ export interface components {
             revoked: boolean;
             /** @description Opaque account reference for grant updates, provided only to grant administrators. */
             subject_key: string;
-            /** @description Current display name for the granted user, when known. */
+            /** @description Current display name, when the granted user is visible in the caller's authorized scope. */
             subject_label?: string;
-            /** @description Public short identifier for the granted user, when known. */
+            /** @description Public short identifier, when the granted user is visible in the caller's authorized scope. */
             subject_short_id?: string;
         };
         GrantPage: {
