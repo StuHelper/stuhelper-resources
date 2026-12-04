@@ -52,6 +52,8 @@ scenario_tests:
   RES-POLICY-01:
     - upload_policy_test.go#TestHTTPUploadPolicyChecksGlobalPermission
     - upload_policy_test.go#TestUploadPolicyIsRevisionedAuditedAndUsedByEveryInstance
+  RES-POLICY-02:
+    - archive_admission_test.go#TestNewPackagesRespectLiveMediaLimitsAndPreserveAdmittedSnapshots
   GUARD-01:
     - guard_scoped_reads_test.go#TestGuardMixedResourceRoutesRetainProviderAdmission
   GUARD-02:

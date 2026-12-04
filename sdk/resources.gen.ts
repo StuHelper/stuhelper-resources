@@ -34,7 +34,7 @@ export interface paths {
         };
         /**
          * GetCapabilities
-         * @description Returns the active upload and download-package limits and original-upload license. With a managed legal source, the URL is pinned to the same version as the digest. An unavailable policy or license returns 503.
+         * @description Returns the active upload limits, effective download-package limits and original-upload license. The download-package limits use the stricter of the current Resources and Media limits. With a managed legal source, the URL is pinned to the same version as the digest. An unavailable policy or license returns 503.
          */
         get: operations["GetCapabilities"];
         put?: never;
@@ -333,7 +333,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** CreatePackage */
+        /**
+         * CreatePackage
+         * @description Admits a new package using the stricter current Resources and Media limits for deliverable files and bytes per part. Returns 413 if a deliverable file cannot fit or the number of parts would exceed the Resources limit. Unavailable admission limits return 503. An authorized replay uses the saved parts until they expire.
+         */
         post: operations["CreatePackage"];
         delete?: never;
         options?: never;

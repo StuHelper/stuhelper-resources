@@ -390,6 +390,23 @@ func (s *Service) directoryResources(ctx context.Context, p Principal, id string
 	})
 	return ids, root.SchoolID, err
 }
+func (s *Service) packageAdmissionLimits(ctx context.Context, policy UploadPolicy) (int, int64, error) {
+	source, ok := s.deps.Files.(ArchiveAdmissionPolicy)
+	if !ok {
+		return policy.MaxPackageFiles, policy.MaxPackageBytes, nil
+	}
+	work, cancel := context.WithTimeout(ctx, s.cfg.OperationTimeout)
+	defer cancel()
+	files, bytes, err := source.ArchiveAdmissionLimits(work)
+	if ctx.Err() != nil {
+		return 0, 0, ctx.Err()
+	}
+	if err != nil || work.Err() != nil || files < 1 || bytes < 1 {
+		return 0, 0, ErrUnavailable
+	}
+	return min(files, policy.MaxPackageFiles), min(bytes, policy.MaxPackageBytes), nil
+}
+
 func (s *Service) CreatePackage(ctx context.Context, p Principal, key string, in PackageRequest) (Package, error) {
 	var out Package
 	if !p.Valid() {
@@ -417,6 +434,10 @@ func (s *Service) CreatePackage(ctx context.Context, p Principal, key string, in
 	}
 	if len(in.ResourceIDs) > policy.MaxPackageFiles*policy.MaxPackageParts {
 		return out, ErrInput
+	}
+	maxFiles, maxBytes, err := s.packageAdmissionLimits(ctx, policy)
+	if err != nil {
+		return out, err
 	}
 	ids := in.ResourceIDs
 	schools := map[string]bool{}
@@ -454,10 +475,10 @@ func (s *Service) CreatePackage(ctx context.Context, p Principal, key string, in
 			schools[schoolID] = true
 		}
 		for _, file := range selection.files {
-			if file.File.Size > policy.MaxPackageBytes {
+			if file.File.Size > maxBytes {
 				return out, ErrCapacity
 			}
-			if len(parts) == 0 || len(parts[len(parts)-1].Files) >= policy.MaxPackageFiles || parts[len(parts)-1].Bytes+file.File.Size > policy.MaxPackageBytes {
+			if len(parts) == 0 || len(parts[len(parts)-1].Files) >= maxFiles || parts[len(parts)-1].Bytes+file.File.Size > maxBytes {
 				if len(parts) >= policy.MaxPackageParts {
 					return out, ErrCapacity
 				}
