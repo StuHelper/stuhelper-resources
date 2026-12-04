@@ -1047,7 +1047,10 @@ export interface components {
             total: number;
             courses: components["schemas"]["CourseResourceCount"][];
             group_by?: string;
+            /** @description First 100 groups in the category's configured order. This limit does not change total or course counts. */
             groups?: components["schemas"]["ResourceGroupCount"][];
+            /** @description True when more groups matched than this response returns. */
+            groups_truncated?: boolean;
             ungrouped_count?: number;
         };
         OwnResourceSummary: {
@@ -1378,6 +1381,7 @@ export interface operations {
                 directory_id?: string;
                 query?: string;
                 attributes?: string;
+                /** @description Continue with the opaque cursor for the same account and filters. Each page holds at most 100 items. The server omits the next cursor after page 100. Invalid cursors return 400. */
                 after?: string;
                 limit?: string;
                 sort?: "id" | "newest";
@@ -2662,6 +2666,7 @@ export interface operations {
                 school_id?: string;
                 course_id?: string;
                 parent_id?: string;
+                /** @description Continue with the opaque cursor for the same account and directory filters. Each page holds at most 100 items. The server omits the next cursor after page 100. Invalid cursors return 400. */
                 after?: string;
                 limit?: string;
                 /** @description When true (requires course_id and empty parent_id/after), returns the full course directory tree up to 500 nodes. */

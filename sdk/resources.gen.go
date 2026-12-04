@@ -1216,11 +1216,16 @@ type ResourceUnavailableConditions string
 
 // ResourceCounts defines model for ResourceCounts.
 type ResourceCounts struct {
-	Courses        []CourseResourceCount `json:"courses"`
-	GroupBy        *string               `json:"group_by,omitempty"`
-	Groups         *[]ResourceGroupCount `json:"groups,omitempty"`
-	Total          int                   `json:"total"`
-	UngroupedCount *int                  `json:"ungrouped_count,omitempty"`
+	Courses []CourseResourceCount `json:"courses"`
+	GroupBy *string               `json:"group_by,omitempty"`
+
+	// Groups First 100 groups in the category's configured order. This limit does not change total or course counts.
+	Groups *[]ResourceGroupCount `json:"groups,omitempty"`
+
+	// GroupsTruncated True when more groups matched than this response returns.
+	GroupsTruncated *bool `json:"groups_truncated,omitempty"`
+	Total           int   `json:"total"`
+	UngroupedCount  *int  `json:"ungrouped_count,omitempty"`
 }
 
 // ResourceGroupCount defines model for ResourceGroupCount.
@@ -1306,20 +1311,22 @@ type ViolationCategory string
 
 // ListResourcesParams defines parameters for ListResources.
 type ListResourcesParams struct {
-	SchoolId    *string                    `form:"school_id,omitempty" json:"school_id,omitempty"`
-	CourseId    *string                    `form:"course_id,omitempty" json:"course_id,omitempty"`
-	CategoryId  *string                    `form:"category_id,omitempty" json:"category_id,omitempty"`
-	DirectoryId *string                    `form:"directory_id,omitempty" json:"directory_id,omitempty"`
-	Query       *string                    `form:"query,omitempty" json:"query,omitempty"`
-	Attributes  *string                    `form:"attributes,omitempty" json:"attributes,omitempty"`
-	After       *string                    `form:"after,omitempty" json:"after,omitempty"`
-	Limit       *string                    `form:"limit,omitempty" json:"limit,omitempty"`
-	Sort        *ListResourcesParamsSort   `form:"sort,omitempty" json:"sort,omitempty"`
-	FileType    *string                    `form:"file_type,omitempty" json:"file_type,omitempty"`
-	TeacherId   *string                    `form:"teacher_id,omitempty" json:"teacher_id,omitempty"`
-	TermId      *string                    `form:"term_id,omitempty" json:"term_id,omitempty"`
-	Tag         *string                    `form:"tag,omitempty" json:"tag,omitempty"`
-	Access      *ListResourcesParamsAccess `form:"access,omitempty" json:"access,omitempty"`
+	SchoolId    *string `form:"school_id,omitempty" json:"school_id,omitempty"`
+	CourseId    *string `form:"course_id,omitempty" json:"course_id,omitempty"`
+	CategoryId  *string `form:"category_id,omitempty" json:"category_id,omitempty"`
+	DirectoryId *string `form:"directory_id,omitempty" json:"directory_id,omitempty"`
+	Query       *string `form:"query,omitempty" json:"query,omitempty"`
+	Attributes  *string `form:"attributes,omitempty" json:"attributes,omitempty"`
+
+	// After Continue with the opaque cursor for the same account and filters. Each page holds at most 100 items. The server omits the next cursor after page 100. Invalid cursors return 400.
+	After     *string                    `form:"after,omitempty" json:"after,omitempty"`
+	Limit     *string                    `form:"limit,omitempty" json:"limit,omitempty"`
+	Sort      *ListResourcesParamsSort   `form:"sort,omitempty" json:"sort,omitempty"`
+	FileType  *string                    `form:"file_type,omitempty" json:"file_type,omitempty"`
+	TeacherId *string                    `form:"teacher_id,omitempty" json:"teacher_id,omitempty"`
+	TermId    *string                    `form:"term_id,omitempty" json:"term_id,omitempty"`
+	Tag       *string                    `form:"tag,omitempty" json:"tag,omitempty"`
+	Access    *ListResourcesParamsAccess `form:"access,omitempty" json:"access,omitempty"`
 }
 
 // ListResourcesParamsSort defines parameters for ListResources.
@@ -1380,8 +1387,10 @@ type ListDirectoriesParams struct {
 	SchoolId *string `form:"school_id,omitempty" json:"school_id,omitempty"`
 	CourseId *string `form:"course_id,omitempty" json:"course_id,omitempty"`
 	ParentId *string `form:"parent_id,omitempty" json:"parent_id,omitempty"`
-	After    *string `form:"after,omitempty" json:"after,omitempty"`
-	Limit    *string `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// After Continue with the opaque cursor for the same account and directory filters. Each page holds at most 100 items. The server omits the next cursor after page 100. Invalid cursors return 400.
+	After *string `form:"after,omitempty" json:"after,omitempty"`
+	Limit *string `form:"limit,omitempty" json:"limit,omitempty"`
 
 	// Tree When true (requires course_id and empty parent_id/after), returns the full course directory tree up to 500 nodes.
 	Tree *bool `form:"tree,omitempty" json:"tree,omitempty"`

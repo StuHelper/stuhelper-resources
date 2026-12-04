@@ -54,7 +54,8 @@ func newUTF8CollationFixture(t *testing.T) *fixture {
 	must(t, err)
 	_, err = admin.Exec(fmt.Sprintf(`CREATE ROLE %s LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
  GRANT USAGE ON SCHEMA resources TO %s; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA resources TO %s;
- REVOKE UPDATE,DELETE ON resources.audit,resources.replays,resources.category_revisions,resources.inbox FROM %s;
+ REVOKE UPDATE,DELETE ON resources.audit,resources.replays,resources.category_revisions,resources.inbox FROM %[4]s;
+ REVOKE INSERT,UPDATE,DELETE ON resources.list_cursor_key FROM %[4]s;
  REVOKE ALL ON SCHEMA public FROM PUBLIC;`, role, role, role, role))
 	must(t, err)
 	db, err := sql.Open("pgx", dsn+" dbname="+name+" user="+role)

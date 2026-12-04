@@ -523,6 +523,7 @@ type OperationalReader interface {
 }
 
 type Repository interface {
+	ListCursorKey(context.Context) ([]byte, error)
 	Transaction(context.Context, func(Transaction) error) error
 	Claim(context.Context, string, time.Time, time.Duration) (Job, error)
 	OutboxReader
