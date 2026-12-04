@@ -127,6 +127,9 @@ func (s *Service) ReviewResource(ctx context.Context, p Principal, versionID str
 		out, e = ownerView(tx, record, p)
 		return e
 	})
+	if e == nil {
+		s.completeResourceAccess(ctx, p, &out)
+	}
 	return out, e
 }
 func (s *Service) DownloadReviewFile(ctx context.Context, p Principal, versionID string, w io.Writer) error {

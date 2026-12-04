@@ -576,8 +576,10 @@ func publishedVersionView(v Version) *Version {
 }
 
 func ownerView(tx Transaction, r Record, p Principal) (Resource, error) {
-	out := Resource{ID: r.ID, Revision: r.Revision, State: r.State, Owned: r.Owner == p, AccessReason: "not_checked"}
-	if r.ActiveID != "" {
+	out := Resource{ID: r.ID, Revision: r.Revision, State: r.State, Owned: r.Owner == p}
+	if r.ActiveID == "" {
+		out.AccessReason = "not_published"
+	} else {
 		v, e := tx.Version(r.ActiveID)
 		if e != nil {
 			return out, e

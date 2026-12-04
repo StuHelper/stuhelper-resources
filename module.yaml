@@ -73,6 +73,8 @@ scenario_tests:
     - integration_test.go#TestTaxonomyChangeDuringPreparationCanBeCorrected
     - integration_test.go#TestInitialCategoriesMigrationPreservesOperatorChanges
   RES-02:
+    - draft_workflow_test.go#TestOwnerDownloadReasonForUnpublishedProposal
+    - draft_workflow_test.go#TestOwnerWriteReceiptUsesCurrentPublicationAccess
     - integration_test.go#TestPublicationContinuityAndStaleReview
     - draft_workflow_test.go#TestDraftOneStepSubmitRejectionReasonWithdrawAndDelete
     - publish_release_test.go#TestTemporaryBlockKeepsPendingReviewRecoverable
