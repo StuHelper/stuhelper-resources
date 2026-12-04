@@ -57,7 +57,7 @@ func TestManagerMaintainsPublishedMetadataWithoutReplacingConsent(t *testing.T) 
 	must(t, err)
 	assertManagedConsent(t, pending.Proposal, published.Current.File, old, "pending")
 	h.drain(t)
-	_, err = h.s.ApplyDecision(h.ctx, manager, published.ID, "approve-correction", r.Decision{ID: "approval-correction", Revision: pending.Revision, VersionID: pending.Proposal.ID, Action: "approve"})
+	_, err = h.s.ApplyDecision(h.ctx, manager, published.ID, "approve-correction", r.AdminDecision{ID: "approval-correction", Revision: pending.Revision, VersionID: pending.Proposal.ID, Action: "approve"})
 	must(t, err)
 	h.drain(t)
 	revised, err := h.s.Get(h.ctx, uploader, published.ID)
@@ -88,8 +88,8 @@ func TestManagerCannotGrantConsentOrSubmitUnpublishedStaleDraft(t *testing.T) {
 	pending, err := h.s.Submit(h.ctx, uploader, toReject.ID, "submit-before-rotation", r.Command{Revision: toReject.Revision})
 	must(t, err)
 	h.drain(t)
-	rejected, err := h.s.ApplyDecision(h.ctx, manager, pending.ID, "reject-before-rotation", r.Decision{
-		ID: "reject-old-proposal", Revision: pending.Revision, VersionID: pending.Proposal.ID, Action: "reject", Reason: "请更正标题",
+	rejected, err := h.s.ApplyDecision(h.ctx, manager, pending.ID, "reject-before-rotation", r.AdminDecision{
+		ID: "reject-old-proposal", Revision: pending.Revision, VersionID: pending.Proposal.ID, Action: "reject",
 	})
 	must(t, err)
 	rotateTerms(t, h)

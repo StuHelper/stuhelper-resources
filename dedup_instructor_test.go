@@ -173,7 +173,7 @@ func TestCourseDuplicateDigestCheckAndVerifiedInstructorAttribution(t *testing.T
 	}
 
 	// Closing uploader account strips VerifiedInstructor disclosure while preserving published content.
-	edit := r.StateChange{Revision: instPub.Revision, State: "published", Reason: "确认发布"}
+	edit := r.StateChange{Revision: instPub.Revision, State: "published"}
 	original, err := h.s.SetState(h.ctx, manager, instPub.ID, "confirm-instructor", edit)
 	must(t, err)
 	if original.Current == nil || !original.Current.VerifiedInstructor {

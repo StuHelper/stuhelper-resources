@@ -73,10 +73,10 @@ func TestRejectedProposalRestoresOnlyThroughItsAppeal(t *testing.T) {
 	})
 	must(t, err)
 	h.drain(t)
-	decision := r.Decision{ID: "reject-replacement", VersionID: replacement.Proposal.ID, Revision: replacement.Revision, Action: "reject", Reason: "Publication denied."}
+	decision := r.Decision{ID: "reject-replacement", VersionID: replacement.Proposal.ID, Revision: replacement.Revision, Action: "reject", Reason: "Publication\x07 denied."}
 	rejected, err := h.s.ApplyContentDecision(h.ctx, manager, decision)
 	must(t, err)
-	if rejected.Proposal == nil || rejected.Proposal.State != "rejected" || rejected.Proposal.DecisionReason != decision.Reason ||
+	if rejected.Proposal == nil || rejected.Proposal.State != "rejected" || rejected.Proposal.DecisionReason != "Publication denied." ||
 		rejected.Current == nil || rejected.Current.ID != current.Current.ID {
 		t.Fatalf("proposal or active version lost at rejection: %+v", rejected)
 	}

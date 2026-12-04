@@ -891,7 +891,6 @@ type CoverageRule struct {
 type Decision struct {
 	Action    DecisionAction `json:"action"`
 	Id        string         `json:"id"`
-	Reason    string         `json:"reason"`
 	Revision  int64          `json:"revision"`
 	VersionId string         `json:"version_id"`
 }
@@ -1246,7 +1245,6 @@ type ResourcePage struct {
 
 // StateChange defines model for StateChange.
 type StateChange struct {
-	Reason   string           `json:"reason"`
 	Revision int64            `json:"revision"`
 	State    StateChangeState `json:"state"`
 }
@@ -1859,12 +1857,16 @@ type ClientInterface interface {
 
 	// ApplyDecisionWithBody ApplyDecision
 	//
+	// Records a review decision for the current version and revision. The server records the actor, action, target and timestamp for audit.
+	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /api/v1/resources/items/{id}/decisions (the `ApplyDecision` operationId).
 	ApplyDecisionWithBody(ctx context.Context, id string, params *ApplyDecisionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ApplyDecision ApplyDecision
+	//
+	// Records a review decision for the current version and revision. The server records the actor, action, target and timestamp for audit.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -1966,12 +1968,16 @@ type ClientInterface interface {
 
 	// ChangeStateWithBody ChangeState
 	//
+	// Changes resource availability at the current revision. The server records the actor, action, target and timestamp for audit.
+	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /api/v1/resources/items/{id}/state (the `ChangeState` operationId).
 	ChangeStateWithBody(ctx context.Context, id string, params *ChangeStateParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ChangeState ChangeState
+	//
+	// Changes resource availability at the current revision. The server records the actor, action, target and timestamp for audit.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -2445,6 +2451,8 @@ func (c *Client) UpdateDraft(ctx context.Context, id string, params *UpdateDraft
 
 // ApplyDecisionWithBody ApplyDecision
 //
+// Records a review decision for the current version and revision. The server records the actor, action, target and timestamp for audit.
+//
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /api/v1/resources/items/{id}/decisions (the `ApplyDecision` operationId).
@@ -2461,6 +2469,8 @@ func (c *Client) ApplyDecisionWithBody(ctx context.Context, id string, params *A
 }
 
 // ApplyDecision ApplyDecision
+//
+// Records a review decision for the current version and revision. The server records the actor, action, target and timestamp for audit.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -2702,6 +2712,8 @@ func (c *Client) RetryPending(ctx context.Context, id string, params *RetryPendi
 
 // ChangeStateWithBody ChangeState
 //
+// Changes resource availability at the current revision. The server records the actor, action, target and timestamp for audit.
+//
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /api/v1/resources/items/{id}/state (the `ChangeState` operationId).
@@ -2718,6 +2730,8 @@ func (c *Client) ChangeStateWithBody(ctx context.Context, id string, params *Cha
 }
 
 // ChangeState ChangeState
+//
+// Changes resource availability at the current revision. The server records the actor, action, target and timestamp for audit.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -6382,12 +6396,16 @@ type ClientWithResponsesInterface interface {
 
 	// ApplyDecisionWithBodyWithResponse ApplyDecision
 	//
+	// Records a review decision for the current version and revision. The server records the actor, action, target and timestamp for audit.
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /api/v1/resources/items/{id}/decisions (the `ApplyDecision` operationId).
 	ApplyDecisionWithBodyWithResponse(ctx context.Context, id string, params *ApplyDecisionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApplyDecisionResponse, error)
 
 	// ApplyDecisionWithResponse ApplyDecision
+	//
+	// Records a review decision for the current version and revision. The server records the actor, action, target and timestamp for audit.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -6495,12 +6513,16 @@ type ClientWithResponsesInterface interface {
 
 	// ChangeStateWithBodyWithResponse ChangeState
 	//
+	// Changes resource availability at the current revision. The server records the actor, action, target and timestamp for audit.
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /api/v1/resources/items/{id}/state (the `ChangeState` operationId).
 	ChangeStateWithBodyWithResponse(ctx context.Context, id string, params *ChangeStateParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ChangeStateResponse, error)
 
 	// ChangeStateWithResponse ChangeState
+	//
+	// Changes resource availability at the current revision. The server records the actor, action, target and timestamp for audit.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -10680,6 +10702,8 @@ func (c *ClientWithResponses) UpdateDraftWithResponse(ctx context.Context, id st
 
 // ApplyDecisionWithBodyWithResponse ApplyDecision
 //
+// Records a review decision for the current version and revision. The server records the actor, action, target and timestamp for audit.
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /api/v1/resources/items/{id}/decisions (the `ApplyDecision` operationId).
@@ -10692,6 +10716,8 @@ func (c *ClientWithResponses) ApplyDecisionWithBodyWithResponse(ctx context.Cont
 }
 
 // ApplyDecisionWithResponse ApplyDecision
+//
+// Records a review decision for the current version and revision. The server records the actor, action, target and timestamp for audit.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -10883,6 +10909,8 @@ func (c *ClientWithResponses) RetryPendingWithResponse(ctx context.Context, id s
 
 // ChangeStateWithBodyWithResponse ChangeState
 //
+// Changes resource availability at the current revision. The server records the actor, action, target and timestamp for audit.
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /api/v1/resources/items/{id}/state (the `ChangeState` operationId).
@@ -10895,6 +10923,8 @@ func (c *ClientWithResponses) ChangeStateWithBodyWithResponse(ctx context.Contex
 }
 
 // ChangeStateWithResponse ChangeState
+//
+// Changes resource availability at the current revision. The server records the actor, action, target and timestamp for audit.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

@@ -184,7 +184,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** ApplyDecision */
+        /**
+         * ApplyDecision
+         * @description Records a review decision for the current version and revision. The server records the actor, action, target and timestamp for audit.
+         */
         post: operations["ApplyDecision"];
         delete?: never;
         options?: never;
@@ -201,7 +204,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** ChangeState */
+        /**
+         * ChangeState
+         * @description Changes resource availability at the current revision. The server records the actor, action, target and timestamp for audit.
+         */
         post: operations["ChangeState"];
         delete?: never;
         options?: never;
@@ -887,14 +893,12 @@ export interface components {
             version_id: string;
             /** @enum {string} */
             action: "approve" | "reject";
-            reason: string;
         };
         StateChange: {
             /** Format: int64 */
             revision: number;
             /** @enum {string} */
             state: "published" | "unlisted" | "blocked";
-            reason: string;
         };
         /** @description Complaints require a category, nonblank contact details and one to four evidence entries. Withdrawals and appeals omit category. All requests require a nonblank reason of at most 2000 Unicode characters. For other, explain the violation in reason. */
         Request: {

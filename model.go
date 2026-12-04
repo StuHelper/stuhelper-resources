@@ -253,6 +253,14 @@ type Filter struct {
 	Limit                                                               int
 	IncludeUnpublished, FailedOnly                                      bool
 }
+type AdminDecision struct {
+	ID        string `json:"id"`
+	Revision  int64  `json:"revision"`
+	VersionID string `json:"version_id"`
+	Action    string `json:"action"`
+}
+
+// Decision is a trusted moderation delivery, including feedback from historical tasks.
 type Decision struct {
 	ID                 string    `json:"id"`
 	Revision           int64     `json:"revision"`
@@ -266,7 +274,6 @@ type Decision struct {
 type StateChange struct {
 	Revision int64  `json:"revision"`
 	State    string `json:"state"`
-	Reason   string `json:"reason"`
 }
 type Request struct {
 	PreviousTaskID string   `json:"previous_task_id,omitempty"`
@@ -485,7 +492,6 @@ type Replay struct {
 	Result      json.RawMessage
 }
 type Event struct {
-	Reason                                string `json:"-"`
 	ID, Type, ResourceID, SchoolID, Actor string
 	Revision                              int64
 	Time                                  time.Time

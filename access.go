@@ -997,7 +997,7 @@ func (s *Service) SetState(ctx context.Context, p Principal, id, key string, in 
 	if !p.Valid() {
 		return out, ErrUnauthenticated
 	}
-	if !validID(id) || !validID(key) || in.Revision < 1 || !text(in.Reason, 2000) || strings.TrimSpace(in.Reason) == "" || in.State != "published" && in.State != "unlisted" && in.State != "blocked" {
+	if !validID(id) || !validID(key) || in.Revision < 1 || in.State != "published" && in.State != "unlisted" && in.State != "blocked" {
 		return out, ErrInput
 	}
 	r, e := s.record(ctx, id)

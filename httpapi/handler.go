@@ -219,7 +219,7 @@ func New(s *resources.Service, auth Authenticator) (http.Handler, error) {
 	write[resources.Command](h, m, "POST /api/v1/resources/items/{id}/retry", func(r *http.Request, p resources.Principal, in resources.Command) (any, error) {
 		return s.RetryPending(r.Context(), p, r.PathValue("id"), key(r), in)
 	})
-	write[resources.Decision](h, m, "POST /api/v1/resources/items/{id}/decisions", func(r *http.Request, p resources.Principal, in resources.Decision) (any, error) {
+	write[resources.AdminDecision](h, m, "POST /api/v1/resources/items/{id}/decisions", func(r *http.Request, p resources.Principal, in resources.AdminDecision) (any, error) {
 		return s.ApplyDecision(r.Context(), p, r.PathValue("id"), key(r), in)
 	})
 	write[resources.StateChange](h, m, "POST /api/v1/resources/items/{id}/state", func(r *http.Request, p resources.Principal, in resources.StateChange) (any, error) {

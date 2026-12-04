@@ -208,7 +208,7 @@ func (t *transaction) SaveJob(v resources.Job) error {
 	return t.save(`INSERT INTO resources.jobs(id,state,available_at,lease_until,completed_at,data) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO UPDATE SET state=excluded.state,available_at=excluded.available_at,lease_until=excluded.lease_until,completed_at=excluded.completed_at,data=excluded.data`, v, v.ID, v.State, v.AvailableAt, v.LeaseUntil, v.CompletedAt)
 }
 func (t *transaction) Event(v resources.Event) error {
-	if e := t.save(`INSERT INTO resources.audit(id,reason,result,data) VALUES($1,$2,'success',$3)`, v, v.ID, v.Reason); e != nil {
+	if e := t.save(`INSERT INTO resources.audit(id,result,data) VALUES($1,'success',$2)`, v, v.ID); e != nil {
 		return e
 	}
 	data, e := json.Marshal(map[string]any{"revision": v.Revision})

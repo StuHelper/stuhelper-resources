@@ -1578,6 +1578,7 @@
       "post": {
         "operationId": "ApplyDecision",
         "summary": "ApplyDecision",
+        "description": "Records a review decision for the current version and revision. The server records the actor, action, target and timestamp for audit.",
         "parameters": [
           {
             "name": "id",
@@ -1696,6 +1697,7 @@
       "post": {
         "operationId": "ChangeState",
         "summary": "ChangeState",
+        "description": "Changes resource availability at the current revision. The server records the actor, action, target and timestamp for audit.",
         "parameters": [
           {
             "name": "id",
@@ -6284,18 +6286,13 @@
               "approve",
               "reject"
             ]
-          },
-          "reason": {
-            "type": "string",
-            "maxLength": 2000
           }
         },
         "required": [
           "id",
           "revision",
           "version_id",
-          "action",
-          "reason"
+          "action"
         ]
       },
       "StateChange": {
@@ -6315,16 +6312,11 @@
               "unlisted",
               "blocked"
             ]
-          },
-          "reason": {
-            "type": "string",
-            "maxLength": 2000
           }
         },
         "required": [
           "revision",
-          "state",
-          "reason"
+          "state"
         ]
       },
       "Request": {

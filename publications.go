@@ -913,12 +913,12 @@ func (s *Service) DeleteDraft(ctx context.Context, p Principal, id, key string, 
 	}, &out)
 	return out, e
 }
-func (s *Service) ApplyDecision(ctx context.Context, p Principal, id, key string, in Decision) (Resource, error) {
+func (s *Service) ApplyDecision(ctx context.Context, p Principal, id, key string, in AdminDecision) (Resource, error) {
 	var out Resource
 	if !p.Valid() {
 		return out, ErrUnauthenticated
 	}
-	if !validID(id) || !validID(key) || !validID(in.ID) || in.Revision < 1 || !validID(in.VersionID) || !slices.Contains([]string{"approve", "reject"}, in.Action) || !text(in.Reason, 2000) {
+	if !validID(id) || !validID(key) || !validID(in.ID) || in.Revision < 1 || !validID(in.VersionID) || !slices.Contains([]string{"approve", "reject"}, in.Action) {
 		return out, ErrInput
 	}
 	r, e := s.record(ctx, id)
@@ -938,7 +938,8 @@ func (s *Service) ApplyDecision(ctx context.Context, p Principal, id, key string
 		if e != nil {
 			return nil, e
 		}
-		if e = s.applyProposalDecision(tx, r, &v, in, in.Action == "approve"); e != nil {
+		decision := Decision{ID: in.ID, Revision: in.Revision, VersionID: in.VersionID, Action: in.Action}
+		if e = s.applyProposalDecision(tx, r, &v, decision, decision.Action == "approve"); e != nil {
 			return nil, e
 		}
 		r.Revision++

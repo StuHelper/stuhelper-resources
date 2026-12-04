@@ -72,7 +72,8 @@ scenario_tests:
     - discovery_service_test.go#TestDiscoveryRejectsOtherSchoolAndDoesNotElevateOwners
     - discovery_service_test.go#TestDiscoveryRechecksPublicationAfterExternalAuthorization
   AUDIT-01:
-    - audit_integration_test.go#TestAuditWritesPreserveObjectAndOperationReason
+    - audit_integration_test.go#TestAuditWritesPreserveObjectAndAction
+    - audit_integration_test.go#TestHTTPAdminOperationsWithoutReasonStillAudit
     - outbox_audit_test.go#TestOutboxRevisionsSchoolScopedWorkerAuditAndFIFO
     - postgres/audit_query_test.go#TestPublicAuditQuery
   RES-01:
@@ -83,7 +84,7 @@ scenario_tests:
     - draft_workflow_test.go#TestOwnerDownloadReasonForUnpublishedProposal
     - draft_workflow_test.go#TestOwnerWriteReceiptUsesCurrentPublicationAccess
     - integration_test.go#TestPublicationContinuityAndStaleReview
-    - draft_workflow_test.go#TestDraftOneStepSubmitRejectionReasonWithdrawAndDelete
+    - draft_workflow_test.go#TestDraftOneStepSubmitRejectWithdrawAndDelete
     - publish_release_test.go#TestTemporaryBlockKeepsPendingReviewRecoverable
     - publish_release_test.go#TestPublishMediaReferenceReleasedOnConcurrentTaxonomyChangeBlockAndFailedReleaseRequeue
     - publish_release_test.go#TestBlockedApprovedProposalRestartsWithFreshOperationAndSourceRetention
@@ -165,7 +166,7 @@ scenario_tests:
   RES-21:
     - dedup_instructor_test.go#TestCourseDuplicateDigestCheckAndVerifiedInstructorAttribution
   RES-18:
-    - draft_workflow_test.go#TestDraftOneStepSubmitRejectionReasonWithdrawAndDelete
+    - draft_workflow_test.go#TestDraftOneStepSubmitRejectWithdrawAndDelete
   RES-29:
     - attachments_test.go#TestFileSetReusesDraftAndResubmitsWithNewReview
   RES-30:
