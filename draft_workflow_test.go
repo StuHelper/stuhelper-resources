@@ -13,6 +13,55 @@ import (
 	"github.com/StuHelper/stuhelper-resources/sdk"
 )
 
+func TestOwnerDownloadReasonForUnpublishedProposal(t *testing.T) {
+	h := newFixture(t)
+	assertUnpublished := func(name string, view r.Resource) {
+		t.Helper()
+		if view.Current != nil || view.DownloadAllowed || view.AccessReason != "not_published" {
+			t.Errorf("%s: expected an unpublished resource, got current=%v allowed=%v reason=%q", name, view.Current != nil, view.DownloadAllowed, view.AccessReason)
+		}
+	}
+	draft := h.draft(t, "unpublished", "public")
+	assertUnpublished("attach", draft)
+	pending, err := h.s.Submit(h.ctx, uploader, draft.ID, "submit", r.Command{Revision: draft.Revision})
+	must(t, err)
+	assertUnpublished("submit", pending)
+	detail, err := h.s.Get(h.ctx, uploader, draft.ID)
+	must(t, err)
+	assertUnpublished("owner detail", detail)
+	list, err := h.s.List(h.ctx, uploader, r.Filter{Limit: 10}, true, false)
+	must(t, err)
+	if len(list.Items) != 1 {
+		t.Fatalf("expected only the owner's item, got %d", len(list.Items))
+	}
+	assertUnpublished("owner list", list.Items[0])
+	withdrawn, err := h.s.WithdrawProposal(h.ctx, uploader, draft.ID, "withdraw", r.Command{Revision: pending.Revision})
+	must(t, err)
+	assertUnpublished("withdraw", withdrawn)
+}
+
+func TestOwnerWriteReceiptUsesCurrentPublicationAccess(t *testing.T) {
+	h := newFixture(t)
+	published := h.publish(t, h.draft(t, "published-access", "public"))
+	pending, err := h.s.UpdateDraft(h.ctx, uploader, published.ID, "propose", r.DraftWrite{
+		Revision: published.Revision, Metadata: metadata("public"), Submit: true,
+	})
+	must(t, err)
+	command := r.Command{Revision: pending.Revision}
+	receipt, err := h.s.WithdrawProposal(h.ctx, uploader, published.ID, "withdraw", command)
+	must(t, err)
+	if receipt.Current == nil || receipt.Current.ID != published.Current.ID || !receipt.DownloadAllowed || receipt.AccessReason != "allowed" {
+		t.Errorf("withdraw changed the published download: %+v", receipt)
+	}
+
+	h.auth.set(uploader.Key()+":download.public", true)
+	replay, err := h.s.WithdrawProposal(h.ctx, uploader, published.ID, "withdraw", command)
+	must(t, err)
+	if replay.Revision != receipt.Revision || replay.Proposal.ID != receipt.Proposal.ID || replay.DownloadAllowed || replay.AccessReason != "permission_denied" {
+		t.Errorf("replayed result did not retain the draft and honor current access: %+v", replay)
+	}
+}
+
 func TestTermsRotationRequiresCurrentOriginalConsentForDraftSubmission(t *testing.T) {
 	h := newFixture(t)
 	metadata := metadata("public")

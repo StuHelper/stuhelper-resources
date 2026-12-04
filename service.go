@@ -175,6 +175,9 @@ func (s *Service) precheckReplay(ctx context.Context, p Principal, action, id, k
 		hit = true
 		return nil
 	})
+	if hit && err == nil {
+		s.completeResourceAccess(ctx, p, out)
+	}
 	return hit, err
 }
 
@@ -327,6 +330,9 @@ func (s *Service) mutationWithReplay(ctx context.Context, p Principal, action, s
 		}
 		return nil
 	})
+	if err == nil {
+		s.completeResourceAccess(ctx, p, out)
+	}
 	return replayed, err
 }
 func (s *Service) PutCategory(ctx context.Context, p Principal, id, key string, input CategoryWrite) (Category, error) {

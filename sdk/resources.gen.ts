@@ -845,7 +845,7 @@ export interface components {
             current?: components["schemas"]["Version"];
             proposal?: components["schemas"]["Version"];
             download_allowed: boolean;
-            /** @description allowed, requirements_missing, purchase_unavailable, resource_unavailable, permission_denied or service_unavailable. Owned metadata remains readable if file eligibility is unavailable. Use missing_conditions and unavailable_conditions rather than assuming that every failure requires a purchase. */
+            /** @description allowed, not_published, requirements_missing, purchase_unavailable, resource_unavailable, permission_denied or service_unavailable. not_published means the resource has no published version to download. When a published version exists, eligibility reflects the caller's current download access, including on write responses. Owned metadata remains readable if file eligibility is unavailable. Use missing_conditions and unavailable_conditions rather than assuming that every failure requires a purchase. */
             access_reason: string;
             owned: boolean;
             missing_conditions?: ("content_access" | "campus_eligibility" | "phone_bound" | "identity_verified" | "course_enrollment" | "resource_entitlement")[];
