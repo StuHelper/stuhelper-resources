@@ -274,7 +274,7 @@ func (s *Service) evaluatePreloadedRecord(ctx context.Context, p Principal, r Re
 			return out, ErrNotFound
 		}
 	}
-	out = Resource{ID: r.ID, Revision: r.Revision, State: r.State, Owned: r.Owner == p, AccessReason: "not_checked"}
+	out = Resource{ID: r.ID, Revision: r.Revision, State: r.State, Owned: r.Owner == p}
 	if activeV != nil {
 		out.Current = publishedVersionView(activeV.Version)
 	}
@@ -306,33 +306,14 @@ func (s *Service) evaluatePreloadedRecord(ctx context.Context, p Principal, r Re
 		}
 	}
 	if activeV == nil {
+		out.AccessReason = "not_published"
 		return out, nil
 	}
 	facts, e = s.access(ctx, p, r, *activeV, facts)
-	if e == nil {
-		out.DownloadAllowed = true
-		out.AccessReason = "allowed"
-	} else if denied(e) {
-		out.AccessReason = "permission_denied"
-		var failure *AccessFailure
-		if errors.As(e, &failure) {
-			out.AccessReason = failure.Reason
-			out.MissingConditions = failure.Missing
-			out.UnavailableConditions = failure.Unavailable
-			out.RuleVersion = failure.RuleVersion
-		}
-	} else if privileged {
-		// Qualification outages may pause file access but cannot hide an owned record.
-		out.AccessReason = "service_unavailable"
-		var failure *AccessFailure
-		if errors.As(e, &failure) {
-			out.MissingConditions = failure.Missing
-			out.UnavailableConditions = failure.Unavailable
-			out.RuleVersion = failure.RuleVersion
-		}
-	} else {
+	if e != nil && !denied(e) && !privileged {
 		return Resource{}, e
 	}
+	applyDownloadAccess(&out, e)
 	if out.DownloadAllowed {
 		out.AvailableMethods = []string{"download"}
 		out.UnlockReason = "already_accessible"
@@ -353,6 +334,65 @@ func (s *Service) evaluatePreloadedRecord(ctx context.Context, p Principal, r Re
 	}
 	return out, nil
 }
+
+func applyDownloadAccess(out *Resource, err error) {
+	out.DownloadAllowed = err == nil
+	out.MissingConditions = nil
+	out.UnavailableConditions = nil
+	out.RuleVersion = ""
+	switch {
+	case err == nil:
+		out.AccessReason = "allowed"
+	case denied(err):
+		out.AccessReason = "permission_denied"
+	default:
+		out.AccessReason = "service_unavailable"
+	}
+	var failure *AccessFailure
+	if errors.As(err, &failure) {
+		if denied(err) {
+			out.AccessReason = failure.Reason
+		}
+		out.MissingConditions = failure.Missing
+		out.UnavailableConditions = failure.Unavailable
+		out.RuleVersion = failure.RuleVersion
+	}
+}
+
+// A receipt preserves the mutation's revision and proposal. Its download
+// decision is live and applies only to the publication shown in the receipt.
+func (s *Service) completeResourceAccess(ctx context.Context, p Principal, out any) {
+	view, ok := out.(*Resource)
+	if !ok {
+		return
+	}
+	if view.Current == nil {
+		view.AccessReason = "not_published"
+		return
+	}
+	var record Record
+	var active VersionRecord
+	err := s.repo.Transaction(ctx, func(tx Transaction) error {
+		var err error
+		record, err = tx.Record(view.ID)
+		if err != nil {
+			return err
+		}
+		if record.ActiveID != view.Current.ID {
+			return &AccessFailure{Reason: "resource_unavailable"}
+		}
+		active, err = tx.Version(record.ActiveID)
+		return err
+	})
+	if errors.Is(err, ErrNotFound) {
+		err = &AccessFailure{Reason: "resource_unavailable"}
+	}
+	if err == nil {
+		_, err = s.access(ctx, p, record, active, nil)
+	}
+	applyDownloadAccess(view, err)
+}
+
 func (s *Service) List(ctx context.Context, p Principal, f Filter, mine, admin bool) (Page, error) {
 	// Reuse only this request's school/action decisions. Every subsequent request
 	// starts with current facts; per-resource grants and state remain independent.
