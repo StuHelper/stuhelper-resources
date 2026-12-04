@@ -74,6 +74,7 @@ scenario_tests:
     - integration_test.go#TestInitialCategoriesMigrationPreservesOperatorChanges
   RES-02:
     - integration_test.go#TestPublicationContinuityAndStaleReview
+    - draft_workflow_test.go#TestDraftOneStepSubmitRejectionReasonWithdrawAndDelete
     - publish_release_test.go#TestTemporaryBlockKeepsPendingReviewRecoverable
     - publish_release_test.go#TestPublishMediaReferenceReleasedOnConcurrentTaxonomyChangeBlockAndFailedReleaseRequeue
     - publish_release_test.go#TestBlockedApprovedProposalRestartsWithFreshOperationAndSourceRetention
@@ -91,6 +92,8 @@ scenario_tests:
     - idempotency_guards_test.go#TestIdempotencyGuardsConcurrentRequestPinningAndConfigValidation
   RES-06:
     - integration_test.go#TestDirectoryPackagesOmitUnauthorizedAndRecheckRights
+  RES-28:
+    - review_policy_test.go#TestSensitiveResourceSubmissionLeavesExistingDraftsAndReviewQueueUnchanged
   RES-07:
     - integration_test.go#TestOriginConsentAndRequestsUseOutbox
     - draft_workflow_test.go#TestTermsRotationRequiresCurrentOriginalConsentForDraftSubmission
@@ -105,6 +108,8 @@ scenario_tests:
   RES-08:
     - integration_test.go#TestAmbiguousPublicationRecoveryAndRetryBudget
     - integration_test.go#TestModerationDeliveryReplayAfterPublicationAndStateChanges
+    - review_delivery_test.go#TestModerationApprovalWaitsForReplacementPublication
+    - review_delivery_test.go#TestRejectedProposalRestoresOnlyThroughItsAppeal
   RES-09:
     - integration_test.go#TestDatabaseIsolationAndAtomicAudit
   RES-10:
@@ -115,12 +120,16 @@ scenario_tests:
     - collation_test.go#TestUTF8CollationPaginationAndOwnedReferences
   RES-11:
     - integration_test.go#TestReviewInspectionIsScopedAndGrantListsIdentifySubjects
+    - review_routes_test.go#TestReviewReferenceAndSafeFilePreview
   RES-12:
     - integration_test.go#TestCategoryReadsRequireContentAdmissionAndKeepScopedAdministration
     - taxonomy_directory_scope_test.go#TestCategoryOrderDirectoryAdminAndCoverageScope
   RES-13:
     - references_test.go#TestOwnResourceNamesRequireUploadOwnershipAndKeepContentPrivate
-    - references_test.go#TestComplaintTitleSnapshotRequiresAdmissionAtSubmission
+    - references_test.go#TestComplaintReceiptsOmitTargetBeforeAndAfterAdmissionChanges
+    - references_test.go#TestAccessibleRequestReceiptsRequireOwnershipAndCurrentPermission
+    - complaint_category_test.go#TestComplaintMigrationPreservesEvidenceAndRedactsOldReceipts
+    - favorites_access_test.go#TestVisibleResourceIDsFollowCurrentDiscoveryAndSchool
     - utf8_collation_test.go#TestUTF8CollationDatabasePreservesByteOrderForReferencesAndPagination
   RES-14:
     - file_access_test.go#TestPreviewAndDownloadShareCurrentRightsAndExactMissingConditions
@@ -138,9 +147,9 @@ scenario_tests:
   RES-17:
     - integration_test.go#TestComplaintQuotaPreservesIdempotencyAndRejectsBeforeWriting
   RS-27:
-    - references_test.go#TestComplaintTitleSnapshotRequiresAdmissionAtSubmission
+    - references_test.go#TestComplaintReceiptsOmitTargetBeforeAndAfterAdmissionChanges
     - complaint_category_test.go#TestResourceComplaintCategoryHTTPAndDelivery
-    - complaint_category_test.go#TestLegacyComplaintCategoryMigrationPreservesReplay
+    - complaint_category_test.go#TestComplaintMigrationPreservesEvidenceAndRedactsOldReceipts
   RES-23:
     - observability_prune_test.go#TestPruningUsesCompletionTimeAndSkipsRenewingWindows
     - observability_prune_test.go#TestRequestIDCorrelationOperationalReadinessStatsAndBoundedPruning
@@ -148,7 +157,13 @@ scenario_tests:
     - dedup_instructor_test.go#TestCourseDuplicateDigestCheckAndVerifiedInstructorAttribution
   RES-18:
     - draft_workflow_test.go#TestDraftOneStepSubmitRejectionReasonWithdrawAndDelete
+  RES-29:
+    - attachments_test.go#TestFileSetReusesDraftAndResubmitsWithNewReview
+  RES-30:
+    - attachments_test.go#TestFileSetPublishesAllAttachmentsTogether
+    - attachments_test.go#TestAttachmentHTTPSelectionAndLegacyResponse
   RS-05:
+    - entitlements_test.go#TestExistingRightsPreventPurchaseWhileDownloadEligibilityIsSuspended
     - entitlements_test.go#TestFourAccessSourceCombinations
     - entitlements_test.go#TestEntitlementSourcesCoverageExpiryRefundAndEligibility
   RS-06:

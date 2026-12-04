@@ -3,7 +3,7 @@
   "info": {
     "title": "StuHelper Resources API",
     "version": "0.7.0",
-    "description": "Configurable resource taxonomy, reviewed publications, access grants and authorized packages. No provider identities or credentials."
+    "description": "Configurable resource taxonomy, reviewed publications, access grants and authorized packages. No provider identities or credentials. Send X-StuHelper-Resource-Files: 1 to include version attachments and the attachment limit in resource responses. Other clients receive the original first-file projection."
   },
   "paths": {
     "/api/v1/resources/capabilities": {
@@ -1332,6 +1332,125 @@
         }
       }
     },
+    "/api/v1/resources/items/{id}/files": {
+      "put": {
+        "operationId": "setResourceFiles",
+        "summary": "直接添加、移除或替换资料文件",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resource"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revision, policy or idempotency conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Configured resource limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileSet"
+              }
+            }
+          }
+        },
+        "description": "本人按当前资料修订提交完整的有序附件清单，沿用资料信息。可同时重新送审。已发布文件在新版本发布前继续可用。"
+      }
+    },
     "/api/v1/resources/items/{id}/submit": {
       "post": {
         "operationId": "SubmitResource",
@@ -2572,6 +2691,17 @@
               "type": "string",
               "maxLength": 256
             }
+          },
+          {
+            "name": "file_version_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "description": "Select one attachment in the authorized version. Defaults to its first attachment."
           }
         ],
         "responses": {
@@ -3644,7 +3774,7 @@
             }
           },
           "409": {
-            "description": "Revision, policy or idempotency conflict",
+            "description": "Authorized version has been replaced (resource_version_superseded)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3676,10 +3806,11 @@
         }
       }
     },
-    "/api/v1/resources/review/{version}/file": {
+    "/api/v1/resources/review/{version}/reference": {
       "get": {
-        "operationId": "DownloadReviewFile",
-        "summary": "Download quarantined file for an authorized current review",
+        "operationId": "GetOwnReviewReference",
+        "summary": "Resolve a resource review version to its owner’s resource",
+        "description": "Requires the current owner and request access. The reference stays available for a retained earlier version. Foreign and unknown references return the same response.",
         "parameters": [
           {
             "name": "version",
@@ -3693,9 +3824,140 @@
         ],
         "responses": {
           "200": {
-            "description": "Authorized complete file or archive",
+            "description": "Authorized resource ID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnReviewReference"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/resources/review/{version}/file": {
+      "get": {
+        "operationId": "DownloadReviewFile",
+        "summary": "Download or preview the exact authorized current review file",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "preview",
+            "in": "query",
+            "description": "Use 1 for an inline PDF or raster preview. Other files are available as attachments.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "file_version_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "description": "Select one attachment in the authorized version. Defaults to its first attachment."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized complete file or archive; explicitly requested safe previews use their verified media type.",
             "content": {
               "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/gif": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/webp": {
                 "schema": {
                   "type": "string",
                   "format": "binary"
@@ -3744,7 +4006,7 @@
             }
           },
           "409": {
-            "description": "Revision, policy or idempotency conflict",
+            "description": "Authorized version has been replaced (resource_version_superseded)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3912,6 +4174,17 @@
               "type": "string",
               "maxLength": 256
             }
+          },
+          {
+            "name": "file_version_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "description": "Select one attachment in the authorized version. Defaults to its first attachment."
           }
         ],
         "responses": {
@@ -5505,7 +5778,9 @@
         "properties": {
           "document_id": {
             "type": "string",
-            "enum": ["upload-license"],
+            "enum": [
+              "upload-license"
+            ],
             "description": "The server records this identifier when validating original-upload consent against managed legal documents. Clients may omit it on writes. Older records may omit it."
           },
           "accepted": {
@@ -5748,6 +6023,15 @@
           "file": {
             "$ref": "#/components/schemas/File"
           },
+          "files": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 10,
+            "description": "Ordered attachments when a version contains multiple files. The first attachment is also returned in file.",
+            "items": {
+              "$ref": "#/components/schemas/File"
+            }
+          },
           "state": {
             "type": "string",
             "enum": [
@@ -5885,15 +6169,16 @@
               "working",
               "failed"
             ],
-            "description": "Scoped administrator view only: current background review or publication job state for the active proposal."
+            "description": "Current background review or publication state for scoped administrators. The owner can see when an approved proposal failed delivery."
           },
           "operation_error_code": {
             "type": "string",
             "enum": [
               "resources_dependency_pending",
-              "resources_dependency_failed"
+              "resources_dependency_failed",
+              "resources_publication_failed"
             ],
-            "description": "Scoped administrator view only: sanitized error code of the active proposal background job."
+            "description": "Sanitized background operation error for scoped administrators or a delivery failure for the proposal owner."
           }
         },
         "required": [
@@ -6061,7 +6346,7 @@
           "kind",
           "reason"
         ],
-        "description": "New complaints require a category, nonblank contact details and one to four evidence entries. Withdrawals and appeals omit category. All requests require a nonblank reason of at most 2000 Unicode characters. For other, explain the violation in reason. A legacy complaint can replay its already accepted request using its original body and idempotency key."
+        "description": "Complaints require a category, nonblank contact details and one to four evidence entries. Withdrawals and appeals omit category. All requests require a nonblank reason of at most 2000 Unicode characters. For other, explain the violation in reason."
       },
       "RequestReceipt": {
         "type": "object",
@@ -6090,7 +6375,8 @@
             "type": "string"
           },
           "resource_id": {
-            "type": "string"
+            "type": "string",
+            "description": "Resource ID for the submitting owner's withdrawal or appeal. Omitted from every complaint receipt."
           },
           "kind": {
             "type": "string"
@@ -6103,7 +6389,7 @@
           },
           "resource_title": {
             "type": "string",
-            "description": "Title snapshot at request submission. Present for an owner request, or when a complaint passed current content admission at submission. Omitted for other complaints and historical requests without an admission snapshot."
+            "description": "Title snapshot for the submitting owner's withdrawal or appeal. Omitted from every complaint receipt."
           },
           "category": {
             "$ref": "#/components/schemas/ViolationCategory"
@@ -6391,7 +6677,9 @@
         "properties": {
           "document_id": {
             "type": "string",
-            "enum": ["upload-license"],
+            "enum": [
+              "upload-license"
+            ],
             "description": "Document identifier for a managed original-upload license."
           },
           "version": {
@@ -6455,6 +6743,12 @@
             "items": {
               "$ref": "#/components/schemas/UploadProfile"
             }
+          },
+          "max_resource_files": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "description": "Maximum attachments on one resource version. Returned for attachment-aware clients."
           }
         },
         "required": [
@@ -6842,6 +7136,50 @@
           "low_quality",
           "author_update",
           "other"
+        ]
+      },
+      "OwnReviewReference": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "resource_id"
+        ],
+        "properties": {
+          "resource_id": {
+            "type": "string",
+            "maxLength": 128
+          }
+        }
+      },
+      "FileSet": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "media_version_ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "submit": {
+            "type": "boolean",
+            "description": "Submit the updated attachments for review in the same transaction."
+          }
+        },
+        "required": [
+          "revision",
+          "media_version_ids"
         ]
       }
     },

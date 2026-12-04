@@ -77,62 +77,63 @@ func loadSingleAccessFacts(tx Transaction, ownerKey string, r Record, v VersionR
 	return out, nil
 }
 
-// access evaluates current identity facts and each independent source of rights.
-// Ordinary unlisting retains purchased delivery only; a safety block denies all.
-func (s *Service) access(ctx context.Context, p Principal, r Record, v VersionRecord) error {
-	return s.accessWithFacts(ctx, p, r, v, nil)
+func (f AccessFacts) permitsDelivery(published bool) bool {
+	return f.Purchased || published && (f.Granted || f.Member)
 }
 
-func (s *Service) accessWithFacts(ctx context.Context, p Principal, r Record, v VersionRecord, preloaded *AccessFacts) error {
+func (s *Service) accessFacts(ctx context.Context, p Principal, r Record, v VersionRecord) (AccessFacts, error) {
+	var facts AccessFacts
+	err := s.repo.Transaction(ctx, func(tx Transaction) error {
+		var err error
+		facts, err = loadSingleAccessFacts(tx, p.Key(), r, v, s.now())
+		return err
+	})
+	return facts, err
+}
+
+// access evaluates download eligibility and returns any rights already read.
+// Ordinary unlisting retains purchased delivery only. A safety block denies all.
+func (s *Service) access(ctx context.Context, p Principal, r Record, v VersionRecord, facts *AccessFacts) (*AccessFacts, error) {
 	if r.State == "blocked" || v.Version.State == "blocked" {
-		return &AccessFailure{Reason: "resource_unavailable"}
+		return facts, &AccessFailure{Reason: "resource_unavailable"}
 	}
 	if r.ActiveID == "" || r.ActiveID != v.Version.ID || v.Version.State != "published" || v.ReferenceID == "" {
-		return &AccessFailure{Reason: "resource_unavailable"}
+		return facts, &AccessFailure{Reason: "resource_unavailable"}
 	}
 	if !p.Valid() {
-		return ErrUnauthenticated
+		return facts, ErrUnauthenticated
 	}
 	e := s.auth(ctx, p, "manage", r.SchoolID)
 	if e == nil {
-		return nil
+		return facts, nil
 	}
 	if !denied(e) {
-		return e
+		return facts, e
 	}
 	if e = s.auth(ctx, p, "discover", r.SchoolID); e != nil {
-		return e
+		return facts, e
 	}
 	action := "download.public"
 	if v.Version.Metadata.Access == "restricted" {
 		action = "download.restricted"
 	}
 	if e = s.auth(ctx, p, action, r.SchoolID); e != nil {
-		return e
+		return facts, e
 	}
 	if r.State == "published" && v.Version.Metadata.Access == "public" {
-		return nil
+		return facts, nil
 	}
-	var facts AccessFacts
-	if preloaded != nil {
-		facts = *preloaded
-	} else {
-		err := s.repo.Transaction(ctx, func(tx Transaction) error {
-			var e error
-			facts, e = loadSingleAccessFacts(tx, p.Key(), r, v, s.now())
-			return e
-		})
+	if facts == nil {
+		loaded, err := s.accessFacts(ctx, p, r, v)
 		if err != nil {
-			return err
+			return nil, err
 		}
+		facts = &loaded
 	}
-	if r.State == "published" && facts.Granted {
-		return nil
+	if facts.permitsDelivery(r.State == "published") {
+		return facts, nil
 	}
-	if facts.Purchased || r.State == "published" && facts.Member {
-		return nil
-	}
-	return &AccessFailure{Reason: "requirements_missing", Missing: []string{"resource_entitlement"}}
+	return facts, &AccessFailure{Reason: "requirements_missing", Missing: []string{"resource_entitlement"}}
 }
 
 func (s *Service) Get(ctx context.Context, p Principal, id string) (Resource, error) {
@@ -175,7 +176,10 @@ func (s *Service) Get(ctx context.Context, p Principal, id string) (Resource, er
 	return s.evaluatePreloadedRecord(ctx, p, r, activeV, proposalV, nil, nil, false, true)
 }
 func populateAdminOperation(tx Transaction, r Record, out *Resource) error {
-	cleanup, err := tx.FailedReleaseJob(r.ID)
+	if out.OperationErrorCode == ErrPublicationFailed.Error() {
+		return nil
+	}
+	cleanup, err := tx.FailedCleanupJob(r.ID)
 	if err == nil {
 		out.OperationState = cleanup.State
 		out.OperationErrorCode = cleanup.ErrorCode
@@ -215,9 +219,6 @@ func populateAdminOperation(tx Transaction, r Record, out *Resource) error {
 	return nil
 }
 
-func (s *Service) getRecord(ctx context.Context, p Principal, r Record) (Resource, error) {
-	return s.getRecordWithEntitlement(ctx, p, r, false)
-}
 func (s *Service) getRecordWithEntitlement(ctx context.Context, p Principal, r Record, entitledPurchaser bool) (Resource, error) {
 	var activeV, proposalV *VersionRecord
 	err := s.repo.Transaction(ctx, func(tx Transaction) error {
@@ -280,6 +281,10 @@ func (s *Service) evaluatePreloadedRecord(ctx context.Context, p Principal, r Re
 	if privileged && proposalV != nil {
 		ver := proposalV.Version
 		out.Proposal = &ver
+		if proposalV.PublicationOutcome == publicationFailed {
+			out.OperationState = "failed"
+			out.OperationErrorCode = ErrPublicationFailed.Error()
+		}
 	}
 	needJob := isManager && (detail || out.Proposal != nil && (out.Proposal.State == "pending" || out.Proposal.State == "preparing"))
 	if closedOwners != nil && closedOwners[r.Owner.Key()] {
@@ -303,7 +308,7 @@ func (s *Service) evaluatePreloadedRecord(ctx context.Context, p Principal, r Re
 	if activeV == nil {
 		return out, nil
 	}
-	e = s.accessWithFacts(ctx, p, r, *activeV, facts)
+	facts, e = s.access(ctx, p, r, *activeV, facts)
 	if e == nil {
 		out.DownloadAllowed = true
 		out.AccessReason = "allowed"
@@ -332,7 +337,7 @@ func (s *Service) evaluatePreloadedRecord(ctx context.Context, p Principal, r Re
 		out.AvailableMethods = []string{"download"}
 		out.UnlockReason = "already_accessible"
 	} else {
-		decision, err := s.unlockEligibilityFor(ctx, p, r, *activeV, e)
+		decision, err := s.unlockEligibilityFor(ctx, p, r, *activeV, facts, e)
 		if err == nil {
 			out.UnlockReason = decision.Reason
 			if decision.Eligible {
@@ -570,8 +575,23 @@ recordsLoop:
 }
 
 type schoolSelection struct {
-	Selection
+	files    []Selection
 	schoolID string
+}
+
+func (v VersionRecord) selections(resourceID string) ([]Selection, error) {
+	out := make([]Selection, 0, len(v.Version.attachments()))
+	for _, file := range v.Version.attachments() {
+		ref := v.referenceFor(file.VersionID)
+		if ref == "" {
+			return nil, ErrUnavailable
+		}
+		out = append(out, Selection{ResourceID: resourceID, VersionID: v.Version.ID, ReferenceID: ref, File: file})
+	}
+	if len(out) == 0 {
+		return nil, ErrUnavailable
+	}
+	return out, nil
 }
 
 func (s *Service) selectBatch(ctx context.Context, p Principal, ids []string) (map[string]schoolSelection, map[string]error, error) {
@@ -638,11 +658,11 @@ func (s *Service) selectBatch(ctx context.Context, p Principal, ids []string) (m
 		}
 		for _, id := range chunk {
 			if !batched {
-				sel, school, e := s.selectionWithSchool(ctx, p, id, true)
+				sel, e := s.selectionWithSchool(ctx, p, id, true)
 				if e != nil {
 					itemErrs[id] = e
 				} else {
-					selections[id] = schoolSelection{Selection: sel, schoolID: school}
+					selections[id] = sel
 				}
 				continue
 			}
@@ -665,28 +685,32 @@ func (s *Service) selectBatch(ctx context.Context, p Principal, ids []string) (m
 				continue
 			}
 			f := factsMap[rec.ID]
-			if e := s.accessWithFacts(ctx, p, rec, ver, &f); e != nil {
+			if _, e := s.access(ctx, p, rec, ver, &f); e != nil {
 				itemErrs[id] = e
 				continue
 			}
-			if ver.Version.File == nil {
-				itemErrs[id] = ErrUnavailable
+			files, e := ver.selections(rec.ID)
+			if e != nil {
+				itemErrs[id] = e
 				continue
 			}
-			selections[id] = schoolSelection{Selection: Selection{ResourceID: rec.ID, VersionID: ver.Version.ID, ReferenceID: ver.ReferenceID, File: *ver.Version.File}, schoolID: rec.SchoolID}
+			selections[id] = schoolSelection{files: files, schoolID: rec.SchoolID}
 		}
 	}
 	return selections, itemErrs, nil
 }
 
 func (s *Service) selection(ctx context.Context, p Principal, id string) (Selection, error) {
-	sel, _, err := s.selectionWithSchool(ctx, p, id, false)
-	return sel, err
+	sel, err := s.selectionWithSchool(ctx, p, id, false)
+	if err != nil {
+		return Selection{}, err
+	}
+	return sel.files[0], nil
 }
-func (s *Service) selectionWithSchool(ctx context.Context, p Principal, id string, forPackage bool) (Selection, string, error) {
-	var out Selection
+func (s *Service) selectionWithSchool(ctx context.Context, p Principal, id string, forPackage bool) (schoolSelection, error) {
+	var out schoolSelection
 	if !validID(id) {
-		return out, "", ErrInput
+		return out, ErrInput
 	}
 	var r Record
 	var v VersionRecord
@@ -706,23 +730,21 @@ func (s *Service) selectionWithSchool(ctx context.Context, p Principal, id strin
 		return nil
 	})
 	if err != nil {
-		return out, "", err
+		return out, err
 	}
 	if forPackage {
 		if e := s.auth(ctx, p, "package", r.SchoolID); e != nil {
-			return out, "", e
+			return out, e
 		}
 	}
 	if r.ActiveID == "" {
-		return out, "", ErrDenied
+		return out, ErrDenied
 	}
-	if e := s.accessWithFacts(ctx, p, r, v, nil); e != nil {
-		return out, "", e
+	if _, e := s.access(ctx, p, r, v, nil); e != nil {
+		return out, e
 	}
-	if v.Version.File == nil {
-		return out, "", ErrUnavailable
-	}
-	return Selection{ResourceID: r.ID, VersionID: v.Version.ID, ReferenceID: v.ReferenceID, File: *v.Version.File}, r.SchoolID, nil
+	files, err := v.selections(r.ID)
+	return schoolSelection{files: files, schoolID: r.SchoolID}, err
 }
 
 var errRangeStop = errors.New("range_complete")
@@ -782,7 +804,13 @@ func (s *Service) StreamDownload(ctx context.Context, p Principal, id string, op
 // StreamDownloadRange authorizes one selection and uses it for both response
 // metadata and transfer. A nil writer completes a conditional request.
 func (s *Service) StreamDownloadRange(ctx context.Context, p Principal, id string, open func(File) (io.Writer, *ByteRange)) error {
-	if !validID(id) {
+	return s.StreamFileRange(ctx, p, id, "", open)
+}
+
+// StreamFileRange selects an attachment after checking access to the current
+// publication. An empty file ID preserves the first-file response.
+func (s *Service) StreamFileRange(ctx context.Context, p Principal, id, fileID string, open func(File) (io.Writer, *ByteRange)) error {
+	if !validID(id) || !optionalID(fileID) {
 		return ErrInput
 	}
 	s = s.withRequestAuthority()
@@ -825,7 +853,7 @@ func (s *Service) StreamDownloadRange(ctx context.Context, p Principal, id strin
 	if activeV == nil || activeV.Version.File == nil {
 		return &AccessFailure{Reason: "resource_unavailable"}
 	}
-	if e := s.accessWithFacts(ctx, p, r, *activeV, nil); e != nil {
+	if _, e := s.access(ctx, p, r, *activeV, nil); e != nil {
 		if r.State == "unlisted" && !privileged && denied(e) {
 			return ErrNotFound
 		}
@@ -835,16 +863,23 @@ func (s *Service) StreamDownloadRange(ctx context.Context, p Principal, id strin
 		}
 		return e
 	}
-	f := *activeV.Version.File
+	f, ok := activeV.Version.Attachment(fileID)
+	if !ok {
+		return ErrNotFound
+	}
+	ref := activeV.referenceFor(f.VersionID)
+	if ref == "" {
+		return ErrUnavailable
+	}
 	w, br := open(f)
 	if w == nil {
 		return nil
 	}
 	if br != nil {
-		return s.transferRange(ctx, p, activeV.ReferenceID, f.Size, *br, w)
+		return s.transferRange(ctx, p, ref, f.Size, *br, w)
 	}
 	return s.withStreamIdleTimeout(ctx, w, func(work context.Context, out io.Writer) error {
-		return s.deps.Files.Download(work, p, activeV.ReferenceID, out)
+		return s.deps.Files.Download(work, p, ref, out)
 	})
 }
 
@@ -1029,40 +1064,19 @@ func (s *Service) CreateRequest(ctx context.Context, p Principal, id, key string
 	if in.Kind != "withdrawal" && in.Kind != "appeal" && in.Kind != "complaint" {
 		return out, ErrInput
 	}
-	if in.Category != "" && (in.Kind != "complaint" || !sdk.ViolationCategory(in.Category).Valid() || strings.TrimSpace(in.Contact) == "") {
-		return out, ErrInput
-	}
-	if in.Kind == "complaint" && (in.Contact == "" || len(in.Evidence) == 0) {
+	complaint := in.Kind == "complaint"
+	if complaint && (!sdk.ViolationCategory(in.Category).Valid() || strings.TrimSpace(in.Contact) == "" || len(in.Evidence) == 0) || !complaint && in.Category != "" {
 		return out, ErrInput
 	}
 	r, e := s.record(ctx, id)
 	if e != nil {
 		return out, e
 	}
-	if (in.Kind == "withdrawal" || in.Kind == "appeal") && r.Owner != p {
+	if !complaint && r.Owner != p {
 		return out, ErrDenied
 	}
-	if in.Kind == "complaint" && in.Category == "" {
-		// An unclassified request can only replay an already accepted receipt.
-		if e = s.auth(ctx, p, "request", r.SchoolID); e != nil {
-			return out, e
-		}
-		if replayed, e := s.precheckReplay(ctx, p, "request", id, key, in, &out); e != nil || replayed {
-			return out, e
-		}
-		return out, ErrInput
-	}
-	// Title disclosure is fixed at submission. A later qualification change or
-	// idempotent retry cannot add a title to a receipt created without admission.
-	discoverOK := false
-	if !(in.Kind != "complaint" && r.Owner == p) {
-		discoverOK = s.auth(ctx, p, "discover", r.SchoolID) == nil
-	}
-	if err := ctx.Err(); err != nil {
-		return out, err
-	}
 	e = s.mutationWithBudget(ctx, p, "request", r.SchoolID, key, id, in, &mutationBudget{addJob: true}, func(tx Transaction) (any, error) {
-		if in.Kind == "complaint" {
+		if complaint {
 			limiter, ok := tx.(interface{ LimitSubmission(string, time.Time) error })
 			if !ok {
 				return nil, ErrUnavailable
@@ -1078,26 +1092,32 @@ func (s *Service) CreateRequest(ctx context.Context, p Principal, id, key string
 		if e != nil {
 			return nil, e
 		}
-		if (in.Kind == "withdrawal" || in.Kind == "appeal") && latest.Owner != p {
+		if !complaint && latest.Owner != p {
 			return nil, ErrDenied
 		}
 		versionID := latest.ActiveID
+		if in.Kind == "appeal" && latest.ProposalID != "" {
+			proposal, err := tx.Version(latest.ProposalID)
+			if err != nil {
+				return nil, err
+			}
+			if proposal.Version.State == "rejected" && proposal.ModerationTaskID == in.PreviousTaskID {
+				versionID = proposal.Version.ID
+			}
+		}
 		if versionID == "" {
 			versionID = latest.ProposalID
 		}
 		if versionID == "" {
 			return nil, ErrConflict
 		}
-		includeTitle := in.Kind != "complaint" && latest.Owner == p && p.Valid()
-		if !includeTitle && latest.State == "published" && latest.ActiveID != "" {
-			includeTitle = discoverOK
-		}
-		out = RequestReceipt{ID: newID(), State: "pending", ResourceID: id, Kind: in.Kind, Category: in.Category, CreatedAt: s.now()}
-		if includeTitle {
+		out = RequestReceipt{ID: newID(), State: "pending", Kind: in.Kind, Category: in.Category, CreatedAt: s.now()}
+		if !complaint {
 			version, e := tx.Version(versionID)
 			if e != nil {
 				return nil, e
 			}
+			out.ResourceID = id
 			out.ResourceTitle = version.Version.Metadata.Title
 		}
 		if e := tx.SaveRequest(RequestRecord{Receipt: out, ResourceID: id, VersionID: versionID, Reporter: p, Request: in}); e != nil {

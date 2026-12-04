@@ -3,31 +3,35 @@ package resources
 import (
 	"context"
 	"errors"
-	"slices"
 	"strconv"
 	"time"
 )
 
 type jobResult struct {
-	reference, externalID string
-	ready, obsolete       bool
+	references      map[string]string
+	externalID      string
+	ready, obsolete bool
 }
 
-func (s *Service) releaseVersionRefs(tx Transaction, resourceID string, v *VersionRecord, extraRef string) error {
-	refs := []string{}
-	if v.ReferenceID != "" {
-		refs = append(refs, v.ReferenceID)
-	}
-	if extraRef != "" && !slices.Contains(refs, extraRef) {
-		refs = append(refs, extraRef)
+func (s *Service) releaseVersionRefs(tx Transaction, resourceID string, v *VersionRecord, extra map[string]string) error {
+	var refs []string
+	for _, file := range v.Version.attachments() {
+		saved := v.referenceFor(file.VersionID)
+		if saved != "" {
+			refs = append(refs, saved)
+		}
+		if recent := extra[file.VersionID]; recent != "" && recent != saved {
+			refs = append(refs, recent)
+		}
 	}
 	for _, ref := range refs {
 		if e := s.queue(tx, "release", resourceID, v.Version.ID, "", ref); e != nil {
 			return e
 		}
 	}
-	if v.ReferenceID != "" {
+	if v.ReferenceID != "" || len(v.FileReferences) != 0 {
 		v.ReferenceID = ""
+		v.FileReferences = nil
 		if e := tx.SaveVersion(*v); e != nil {
 			return e
 		}
@@ -69,6 +73,7 @@ func (s *Service) ProcessOne(ctx context.Context, worker string) (bool, error) {
 		}
 		latest.Owner = ""
 		latest.LeaseUntil = time.Time{}
+		var publication VersionRecord
 		if job.Kind == "publish" {
 			if e = tx.Lock("resource:" + job.ResourceID); e != nil {
 				return e
@@ -82,14 +87,18 @@ func (s *Service) ProcessOne(ctx context.Context, worker string) (bool, error) {
 				return err
 			}
 			if !publicationCurrent(r, v, job.ID) {
-				if result.reference != "" && !(r.ActiveID == v.Version.ID && v.ReferenceID == result.reference) {
-					if err = s.queue(tx, "release", r.ID, v.Version.ID, "", result.reference); err != nil {
-						return err
+				for _, file := range v.Version.attachments() {
+					ref := result.references[file.VersionID]
+					if ref != "" && !(r.ActiveID == v.Version.ID && v.referenceFor(file.VersionID) == ref) {
+						if err = s.queue(tx, "release", r.ID, v.Version.ID, "", ref); err != nil {
+							return err
+						}
 					}
 				}
 				result = jobResult{obsolete: true}
 				operationErr = nil
 			}
+			publication = v
 		}
 		if operationErr != nil || !result.ready && !result.obsolete {
 			latest.State = "pending"
@@ -102,13 +111,12 @@ func (s *Service) ProcessOne(ctx context.Context, worker string) (bool, error) {
 			}
 			delay := time.Duration(1<<min(latest.Attempts, 8)) * time.Second
 			latest.AvailableAt = s.now().Add(delay)
-			if result.reference != "" && job.VersionID != "" {
-				v, e := tx.Version(job.VersionID)
-				if e != nil {
-					return e
+			if job.Kind == "publish" {
+				publication.rememberReferences(result.references)
+				if latest.State == "failed" && publication.PublicationOutcome == publicationPending {
+					publication.PublicationOutcome = publicationFailed
 				}
-				v.ReferenceID = result.reference
-				if e = tx.SaveVersion(v); e != nil {
+				if e = tx.SaveVersion(publication); e != nil {
 					return e
 				}
 			}
@@ -172,6 +180,9 @@ func (s *Service) executeJob(ctx context.Context, job Job) (jobResult, error) {
 				return result, nil
 			}
 			submissionRevision, err := s.reviewRevision(ctx, r.ID, v.Version.ID)
+			if errors.Is(err, ErrConflict) {
+				return jobResult{obsolete: true}, nil
+			}
 			if err != nil {
 				return result, err
 			}
@@ -191,11 +202,21 @@ func (s *Service) executeJob(ctx context.Context, job Job) (jobResult, error) {
 		if e != nil {
 			return result, e
 		}
-		result.reference, result.ready, e = s.deps.Files.Publish(ctx, Publication{ResourceID: r.ID, VersionID: v.Version.ID, MediaVersionID: v.Version.File.VersionID, OperationID: job.ID, Access: v.Version.Metadata.Access, Owner: v.FileOwner})
-		if e == nil && !validID(result.reference) {
-			e = ErrUnavailable
+		return s.publishFiles(ctx, job, v)
+	case "review_withdrawal":
+		resource, err := s.record(ctx, job.ResourceID)
+		if err != nil {
+			return result, err
 		}
-		return result, e
+		version, err := s.version(ctx, job.VersionID)
+		if err != nil {
+			return result, err
+		}
+		err = s.deps.Moderation.Withdraw(ctx, job.RequestID, ReviewWithdrawal{
+			VersionID: version.Version.ID, SchoolID: resource.SchoolID, Owner: resource.Owner,
+			SubmittedRevision: version.ReviewRevision,
+		})
+		return jobResult{ready: err == nil}, err
 	case "retire_publication":
 		v, err := s.version(ctx, job.VersionID)
 		if err != nil {
@@ -204,9 +225,14 @@ func (s *Service) executeJob(ctx context.Context, job Job) (jobResult, error) {
 		if v.Version.File == nil {
 			return result, ErrConflict
 		}
-		err = s.deps.Files.RetirePublication(ctx, Publication{ResourceID: job.ResourceID, VersionID: job.VersionID, MediaVersionID: v.Version.File.VersionID, OperationID: job.RequestID}, job.ID)
-		result.ready = err == nil
-		return result, err
+		for _, file := range v.Version.attachments() {
+			operation := fileOperationID(job.RequestID, v.Version, file.VersionID)
+			key := fileOperationID(job.ID, v.Version, file.VersionID)
+			if err = s.deps.Files.RetirePublication(ctx, Publication{ResourceID: job.ResourceID, VersionID: job.VersionID, MediaVersionID: file.VersionID, OperationID: operation}, key); err != nil {
+				return result, err
+			}
+		}
+		return jobResult{ready: true}, nil
 	case "release":
 		e := s.deps.Files.Release(ctx, job.ReferenceID, job.ID)
 		result.ready = e == nil
@@ -217,7 +243,9 @@ func (s *Service) executeJob(ctx context.Context, job Job) (jobResult, error) {
 		if e != nil {
 			return result, e
 		}
-		result.externalID, e = s.deps.Moderation.Request(ctx, job.ID, request.VersionID, request.Reporter, request.Request)
+		result.externalID, e = s.deps.Moderation.Request(ctx, job.ID, RequestDelivery{
+			VersionID: request.VersionID, ReceiptID: request.Receipt.ID, Reporter: request.Reporter, Request: request.Request,
+		})
 		if e == nil && !validID(result.externalID) {
 			e = ErrUnavailable
 		}
@@ -227,6 +255,25 @@ func (s *Service) executeJob(ctx context.Context, job Job) (jobResult, error) {
 		return result, ErrInput
 	}
 }
+
+func (s *Service) publishFiles(ctx context.Context, job Job, v VersionRecord) (jobResult, error) {
+	result := jobResult{references: make(map[string]string), ready: true}
+	for _, file := range v.Version.attachments() {
+		operation := fileOperationID(job.ID, v.Version, file.VersionID)
+		ref, ready, err := s.deps.Files.Publish(ctx, Publication{ResourceID: job.ResourceID, VersionID: v.Version.ID, MediaVersionID: file.VersionID, OperationID: operation, Access: v.Version.Metadata.Access, Owner: v.FileOwner})
+		if validID(ref) {
+			result.references[file.VersionID] = ref
+		} else if err == nil {
+			err = ErrUnavailable
+		}
+		if err != nil {
+			return result, err
+		}
+		result.ready = result.ready && ready
+	}
+	return result, nil
+}
+
 func (s *Service) completeJob(tx Transaction, job Job, result jobResult) (error, error) {
 	switch job.Kind {
 	case "review", "publish":
@@ -241,14 +288,14 @@ func (s *Service) completeJob(tx Transaction, job Job, result jobResult) (error,
 		if e != nil {
 			return nil, e
 		}
-		if job.Kind == "review" && r.ProposalID == v.Version.ID && v.Version.State == "pending" {
+		if job.Kind == "review" && r.ProposalID == v.Version.ID {
 			// A block that raced the external submission does not erase its receipt.
 			v.ModerationTaskID = result.externalID
 			return nil, tx.SaveVersion(v)
 		}
 		if r.ProposalID != v.Version.ID || r.State == "blocked" {
 			if r.ActiveID != v.Version.ID {
-				return nil, s.releaseVersionRefs(tx, r.ID, &v, result.reference)
+				return nil, s.releaseVersionRefs(tx, r.ID, &v, result.references)
 			}
 			return nil, nil
 		}
@@ -257,7 +304,7 @@ func (s *Service) completeJob(tx Transaction, job Job, result jobResult) (error,
 		}
 		if v.Version.State != "preparing" {
 			if r.ActiveID != v.Version.ID {
-				if e = s.releaseVersionRefs(tx, r.ID, &v, result.reference); e != nil {
+				if e = s.releaseVersionRefs(tx, r.ID, &v, result.references); e != nil {
 					return nil, e
 				}
 			}
@@ -266,7 +313,10 @@ func (s *Service) completeJob(tx Transaction, job Job, result jobResult) (error,
 		if _, e = currentCategory(tx, v.Version.Metadata); e != nil {
 			if errors.Is(e, ErrConflict) {
 				v.Version.State = "rejected"
-				if err := s.releaseVersionRefs(tx, r.ID, &v, result.reference); err != nil {
+				if v.PublicationOutcome == publicationPending {
+					v.PublicationOutcome = publicationFailed
+				}
+				if err := s.releaseVersionRefs(tx, r.ID, &v, result.references); err != nil {
 					return nil, err
 				}
 				if err := tx.SaveVersion(v); err != nil {
@@ -285,14 +335,15 @@ func (s *Service) completeJob(tx Transaction, job Job, result jobResult) (error,
 			if e = tx.SaveVersion(old); e != nil {
 				return nil, e
 			}
-			if old.ReferenceID != "" {
-				if e = s.queue(tx, "release", r.ID, old.Version.ID, "", old.ReferenceID); e != nil {
-					return nil, e
-				}
+			if e = s.releaseVersionRefs(tx, r.ID, &old, nil); e != nil {
+				return nil, e
 			}
 		}
-		v.ReferenceID = result.reference
+		v.rememberReferences(result.references)
 		v.Version.State = "published"
+		if v.PublicationOutcome == publicationPending {
+			v.PublicationOutcome = publicationApplied
+		}
 		r.ActiveID = v.Version.ID
 		r.ProposalID = ""
 		r.Revision++
@@ -311,7 +362,7 @@ func (s *Service) completeJob(tx Transaction, job Job, result jobResult) (error,
 		request.ExternalID = result.externalID
 		request.Receipt.State = "submitted"
 		return nil, tx.SaveRequest(request)
-	case "release", "retire_publication":
+	case "release", "retire_publication", "review_withdrawal":
 		return nil, nil
 	default:
 		return nil, ErrInput
@@ -319,7 +370,7 @@ func (s *Service) completeJob(tx Transaction, job Job, result jobResult) (error,
 }
 
 // Prefer the actionable proposal. A superseded or blocked version can
-// still hold a failed release independently of the current proposal.
+// still hold a failed cleanup operation independently of the current proposal.
 func retryableResourceJob(tx Transaction, r Record) (Job, error) {
 	if r.State != "blocked" && r.ProposalID != "" {
 		v, err := tx.Version(r.ProposalID)
@@ -331,7 +382,9 @@ func retryableResourceJob(tx Transaction, r Record) (Job, error) {
 		case "pending":
 			kind = "review"
 		case "preparing":
-			kind = "publish"
+			if v.PublicationOutcome == "" {
+				kind = "publish"
+			}
 		}
 		if kind != "" {
 			id := hash([]string{kind, r.ID, v.Version.ID, "", ""})
@@ -347,7 +400,7 @@ func retryableResourceJob(tx Transaction, r Record) (Job, error) {
 			}
 		}
 	}
-	j, err := tx.FailedReleaseJob(r.ID)
+	j, err := tx.FailedCleanupJob(r.ID)
 	if errors.Is(err, ErrNotFound) {
 		return Job{}, ErrConflict
 	}

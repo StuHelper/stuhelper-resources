@@ -178,6 +178,10 @@ func New(s *resources.Service, auth Authenticator) (http.Handler, error) {
 	h.mount(m, "GET /api/v1/resources/review/{version}", func(_ http.ResponseWriter, r *http.Request, p resources.Principal) (any, error) {
 		return s.ReviewResource(r.Context(), p, r.PathValue("version"))
 	})
+	h.mount(m, "GET /api/v1/resources/review/{version}/reference", func(_ http.ResponseWriter, r *http.Request, p resources.Principal) (any, error) {
+		id, err := s.OwnReviewReference(r.Context(), p, r.PathValue("version"))
+		return map[string]string{"resource_id": id}, err
+	})
 	h.mountStream(m, "GET /api/v1/resources/review/{version}/file", h.reviewDownload)
 	h.mount(m, "GET /api/v1/resources/items/{id}", func(_ http.ResponseWriter, r *http.Request, p resources.Principal) (any, error) {
 		return s.Get(r.Context(), p, r.PathValue("id"))
@@ -202,6 +206,9 @@ func New(s *resources.Service, auth Authenticator) (http.Handler, error) {
 	})
 	write[resources.FileLink](h, m, "POST /api/v1/resources/items/{id}/file", func(r *http.Request, p resources.Principal, in resources.FileLink) (any, error) {
 		return s.AttachFile(r.Context(), p, r.PathValue("id"), key(r), in)
+	})
+	write[resources.FileSet](h, m, "PUT /api/v1/resources/items/{id}/files", func(r *http.Request, p resources.Principal, in resources.FileSet) (any, error) {
+		return s.SetFiles(r.Context(), p, r.PathValue("id"), key(r), in)
 	})
 	write[resources.Command](h, m, "POST /api/v1/resources/items/{id}/submit", func(r *http.Request, p resources.Principal, in resources.Command) (any, error) {
 		return s.Submit(r.Context(), p, r.PathValue("id"), key(r), in)
@@ -410,6 +417,9 @@ func (h *handler) mountWithMode(m *http.ServeMux, path string, streaming bool, r
 			return
 		}
 		if out != nil {
+			if r.Header.Get("X-StuHelper-Resource-Files") != "1" && route.Operation.OperationID != "setResourceFiles" {
+				out = legacyFileView(out)
+			}
 			codes := []int{}
 			for code := range route.Operation.Responses.Map() {
 				n, e := strconv.Atoi(code)
@@ -426,6 +436,38 @@ func (h *handler) mountWithMode(m *http.ServeMux, path string, streaming bool, r
 		}
 	})
 }
+
+func legacyFileView(out any) any {
+	first := func(version *resources.Version) *resources.Version {
+		if version == nil || len(version.Files) == 0 {
+			return version
+		}
+		copy := *version
+		copy.Files = nil
+		return &copy
+	}
+	resource := func(item resources.Resource) resources.Resource {
+		item.Current = first(item.Current)
+		item.Proposal = first(item.Proposal)
+		return item
+	}
+	switch value := out.(type) {
+	case resources.Resource:
+		return resource(value)
+	case resources.Page:
+		value.Items = slices.Clone(value.Items)
+		for i, item := range value.Items {
+			value.Items[i] = resource(item)
+		}
+		return value
+	case resources.Capabilities:
+		value.MaxResourceFiles = 0
+		return value
+	default:
+		return out
+	}
+}
+
 func decode(r *http.Request, out any) error {
 	kind, _, e := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if e != nil || kind != "application/json" {
@@ -491,7 +533,7 @@ func failure(w http.ResponseWriter, reqID string, e error) {
 	for _, item := range []struct {
 		err    error
 		status int
-	}{{resources.ErrRateLimited, 429}, {resources.ErrInput, 400}, {resources.ErrUnauthenticated, 401}, {resources.ErrDenied, 403}, {resources.ErrNotFound, 404}, {resources.ErrConflict, 409}, {resources.ErrCapacity, 413}} {
+	}{{resources.ErrRateLimited, 429}, {resources.ErrInput, 400}, {resources.ErrSensitiveContent, 400}, {resources.ErrUnauthenticated, 401}, {resources.ErrDenied, 403}, {resources.ErrNotFound, 404}, {resources.ErrConflict, 409}, {resources.ErrReviewSuperseded, 409}, {resources.ErrCapacity, 413}} {
 		if errors.Is(e, item.err) {
 			status, code = item.status, item.err.Error()
 			break
@@ -659,7 +701,7 @@ func (h *handler) preview(w http.ResponseWriter, r *http.Request, p resources.Pr
 }
 func (h *handler) file(w http.ResponseWriter, r *http.Request, p resources.Principal, inline bool) (any, error) {
 	var out *stream
-	e := h.s.StreamDownloadRange(r.Context(), p, r.PathValue("id"), func(meta resources.File) (io.Writer, *resources.ByteRange) {
+	e := h.s.StreamFileRange(r.Context(), p, r.PathValue("id"), r.URL.Query().Get("file_version_id"), func(meta resources.File) (io.Writer, *resources.ByteRange) {
 		etag := "\"" + meta.SHA256 + "\""
 		if etagMatches(r.Header.Get("If-None-Match"), meta.SHA256) {
 			w.Header().Set("ETag", etag)
@@ -715,20 +757,22 @@ func (h *handler) downloadPackage(w http.ResponseWriter, r *http.Request, p reso
 }
 
 func (h *handler) reviewDownload(w http.ResponseWriter, req *http.Request, p resources.Principal) (any, error) {
-	entry, e := h.s.ReviewResource(req.Context(), p, req.PathValue("version"))
-	if e != nil {
-		return nil, e
-	}
-	version := entry.Proposal
-	if version == nil || version.ID != req.PathValue("version") {
-		version = entry.Current
-	}
-	if version == nil || version.File == nil {
-		return nil, resources.ErrNotFound
-	}
-	writer := &stream{w: w, kind: "application/octet-stream", name: version.File.Filename}
-	e = h.s.DownloadReviewFile(req.Context(), p, version.ID, writer)
-	if e != nil && writer.written {
+	query := req.URL.Query()
+	var writer *stream
+	e := h.s.StreamReviewFile(req.Context(), p, req.PathValue("version"), query.Get("file_version_id"), func(file resources.File) (io.Writer, error) {
+		writer = &stream{w: w, kind: "application/octet-stream", name: file.Filename}
+		if query.Get("preview") == "1" {
+			switch file.ContentType {
+			case "application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp":
+				writer.inline = true
+				writer.kind = file.ContentType
+			default:
+				return nil, resources.ErrInput
+			}
+		}
+		return writer, nil
+	})
+	if e != nil && writer != nil && writer.written {
 		panic(http.ErrAbortHandler)
 	}
 	return nil, e

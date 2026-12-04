@@ -5,8 +5,10 @@ CREATE TABLE IF NOT EXISTS resources.records (id text PRIMARY KEY, owner_key tex
 CREATE INDEX IF NOT EXISTS resources_records_owner ON resources.records(owner_key,id);
 CREATE INDEX IF NOT EXISTS resources_records_school ON resources.records(school_id,state,id);
 CREATE TABLE IF NOT EXISTS resources.versions (id text PRIMARY KEY, resource_id text NOT NULL REFERENCES resources.records(id), number bigint NOT NULL, data jsonb NOT NULL, UNIQUE(resource_id,number));
-CREATE INDEX IF NOT EXISTS resources_proposal_media ON resources.versions ((data->'Version'->'file'->>'version_id')) WHERE data->'Version'->>'state' IN ('pending','preparing');
+CREATE INDEX IF NOT EXISTS resources_live_proposal_media ON resources.versions ((data->'Version'->'file'->>'version_id')) WHERE data->'Version'->>'state' IN ('draft','pending','preparing');
+DROP INDEX IF EXISTS resources.resources_proposal_media;
 CREATE INDEX IF NOT EXISTS resources_versions_published_sha256 ON resources.versions((data->'Version'->'metadata'->'associations'->>'school_id'),(data->'Version'->'file'->>'sha256')) WHERE data->'Version'->>'state'='published';
+CREATE INDEX IF NOT EXISTS resources_version_attachments ON resources.versions USING gin ((data->'Version'->'files') jsonb_path_ops);
 CREATE INDEX IF NOT EXISTS resources_versions_course ON resources.versions ((data->'Version'->'metadata'->'associations'->>'course_id'));
 CREATE INDEX IF NOT EXISTS resources_versions_category ON resources.versions ((data->'Version'->'metadata'->>'category_id'));
 CREATE INDEX IF NOT EXISTS resources_versions_directory ON resources.versions ((data->'Version'->'metadata'->>'directory_id'));
@@ -55,6 +57,21 @@ WHERE request.id=replay.data#>>'{Result,id}'
   AND COALESCE(replay.data#>>'{Result,resource_id}',request.resource_id)=request.resource_id
   AND request.data#>>'{Request,kind}'='complaint'
   AND replay.data#>>'{Result,category}' IS DISTINCT FROM request.data#>>'{Request,category}';
+
+-- Keep the routing target on the private request, outside the complaint receipt.
+UPDATE resources.requests
+SET data=jsonb_set(data,'{Receipt}',(data->'Receipt')-'resource_id'-'resource_title')
+WHERE data#>>'{Request,kind}'='complaint'
+  AND data->'Receipt' ?| ARRAY['resource_id','resource_title'];
+
+UPDATE resources.replays AS replay
+SET data=jsonb_set(replay.data,'{Result}',(replay.data->'Result')-'resource_id'-'resource_title')
+FROM resources.requests AS request
+WHERE request.id=replay.data#>>'{Result,id}'
+  AND replay.data#>'{Result,created_at}'=request.data#>'{Receipt,created_at}'
+  AND COALESCE(replay.data#>>'{Result,kind}','complaint')='complaint'
+  AND request.data#>>'{Request,kind}'='complaint'
+  AND replay.data->'Result' ?| ARRAY['resource_id','resource_title'];
 
 CREATE TABLE IF NOT EXISTS resources.audit (id text PRIMARY KEY, data jsonb NOT NULL, reason text NOT NULL DEFAULT '', result text NOT NULL DEFAULT 'unknown' CHECK(result IN ('success','denied','failed','unknown')), recorded_xid xid8 NOT NULL DEFAULT pg_current_xact_id(), audit_actor text NOT NULL DEFAULT 'unknown', audit_target text NOT NULL DEFAULT 'unknown', audit_action text NOT NULL DEFAULT 'unknown', audit_school text NOT NULL DEFAULT '*', audit_group text NOT NULL DEFAULT '*', audit_time timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS resources.outbox(id text PRIMARY KEY, data jsonb NOT NULL, seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE, sent_at timestamptz);

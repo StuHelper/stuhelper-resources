@@ -34,7 +34,7 @@ func (s *Service) changeState(tx Transaction, r *Record, state string) error {
 		if err := tx.SaveVersion(v); err != nil {
 			return err
 		}
-		return s.releaseVersionRefs(tx, r.ID, &v, "")
+		return s.releaseVersionRefs(tx, r.ID, &v, nil)
 	}
 	if v.RestoreRevision == 0 {
 		v.RestoreRevision = r.Revision + 1
@@ -43,13 +43,16 @@ func (s *Service) changeState(tx Transaction, r *Record, state string) error {
 		}
 	}
 	if v.Version.State == "preparing" {
+		if v.PublicationOutcome == publicationFailed {
+			return nil
+		}
 		return s.queuePublish(tx, r.ID, v)
 	}
 	if v.ModerationTaskID != "" {
 		return nil
 	}
 	// Reuse the review operation across a block, including a lost response.
-	id := hash([]string{"review", r.ID, v.Version.ID, "", ""})
+	id := reviewJobID(r.ID, v.Version.ID)
 	job, err := tx.Job(id)
 	if errors.Is(err, ErrNotFound) {
 		return s.queue(tx, "review", r.ID, v.Version.ID, "", "")
@@ -65,6 +68,10 @@ func (s *Service) changeState(tx Transaction, r *Record, state string) error {
 	job.AvailableAt = s.now()
 	job.Generation++
 	return tx.SaveJob(job)
+}
+
+func reviewJobID(resourceID, versionID string) string {
+	return hash([]string{"review", resourceID, versionID, "", ""})
 }
 
 func publicationJobID(resourceID string, v VersionRecord) string {
@@ -98,6 +105,13 @@ func (s *Service) RetainsSource(ctx context.Context, p Principal, mediaVersionID
 
 func publicationCurrent(r Record, v VersionRecord, jobID string) bool {
 	return r.State != "blocked" && r.ProposalID == v.Version.ID && v.Version.State == "preparing" && jobID == publicationJobID(r.ID, v)
+}
+
+func fileOperationID(operationID string, version Version, fileID string) string {
+	if len(version.Files) == 0 {
+		return operationID
+	}
+	return hash([]string{operationID, fileID})
 }
 
 // Keep the revision first delivered to moderation even when the network loses

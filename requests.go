@@ -2,6 +2,7 @@ package resources
 
 import (
 	"context"
+	"errors"
 )
 
 // RequestStatus returns only the submitting user's receipt and safe decision text.
@@ -120,7 +121,6 @@ func (s *Service) Requests(ctx context.Context, p Principal, n int, after string
 				return ErrUnavailable
 			}
 			receipt := row.Receipt
-			receipt.ResourceID = row.ResourceID
 			receipt.Kind = row.Request.Kind
 			receipt.TaskID = row.ExternalID
 			out.Items = append(out.Items, receipt)
@@ -131,4 +131,49 @@ func (s *Service) Requests(ctx context.Context, p Principal, n int, after string
 		return nil
 	})
 	return out, e
+}
+
+// AccessibleRequestReceipts projects the caller's currently readable receipt
+// IDs without loading the request body, moderator decision or its target.
+func (s *Service) AccessibleRequestReceipts(ctx context.Context, p Principal, ids []string) ([]string, error) {
+	if !p.Valid() {
+		return nil, ErrUnauthenticated
+	}
+	if len(ids) > 100 {
+		return nil, ErrInput
+	}
+	for _, id := range ids {
+		if !validID(id) {
+			return nil, ErrInput
+		}
+	}
+	out := make([]string, 0, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var scopes map[string]string
+	if err := s.repo.Transaction(ctx, func(tx Transaction) error {
+		var err error
+		scopes, err = tx.RequestScopes(p, ids)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	s = s.withRequestAuthority()
+	for _, id := range ids {
+		school, ok := scopes[id]
+		delete(scopes, id)
+		if !ok {
+			continue
+		}
+		switch err := s.auth(ctx, p, "request", school); {
+		case err == nil:
+			out = append(out, id)
+		case denied(err), errors.Is(err, ErrNotFound):
+			// Foreign and withdrawn permission both omit the reference.
+		default:
+			return nil, err
+		}
+	}
+	return out, nil
 }

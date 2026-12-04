@@ -138,6 +138,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/resources/items/{id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 直接添加、移除或替换资料文件
+         * @description 本人按当前资料修订提交完整的有序附件清单，沿用资料信息。可同时重新送审。已发布文件在新版本发布前继续可用。
+         */
+        put: operations["setResourceFiles"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/resources/items/{id}/submit": {
         parameters: {
             query?: never;
@@ -450,6 +470,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/resources/review/{version}/reference": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Resolve a resource review version to its owner’s resource
+         * @description Requires the current owner and request access. The reference stays available for a retained earlier version. Foreign and unknown references return the same response.
+         */
+        get: operations["GetOwnReviewReference"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/resources/review/{version}/file": {
         parameters: {
             query?: never;
@@ -457,7 +497,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Download quarantined file for an authorized current review */
+        /** Download or preview the exact authorized current review file */
         get: operations["DownloadReviewFile"];
         put?: never;
         post?: never;
@@ -784,6 +824,8 @@ export interface components {
             metadata: components["schemas"]["Metadata"];
             category: components["schemas"]["Category"];
             file?: components["schemas"]["File"];
+            /** @description Ordered attachments when a version contains multiple files. The first attachment is also returned in file. */
+            files?: components["schemas"]["File"][];
             /** @enum {string} */
             state: "draft" | "pending" | "rejected" | "approved" | "preparing" | "published" | "superseded" | "blocked";
             /** Format: date-time */
@@ -812,15 +854,15 @@ export interface components {
             available_methods?: ("download" | "purchase")[];
             unlock_reason?: string;
             /**
-             * @description Scoped administrator view only: current background review or publication job state for the active proposal.
+             * @description Current background review or publication state for scoped administrators. The owner can see when an approved proposal failed delivery.
              * @enum {string}
              */
             operation_state?: "pending" | "working" | "failed";
             /**
-             * @description Scoped administrator view only: sanitized error code of the active proposal background job.
+             * @description Sanitized background operation error for scoped administrators or a delivery failure for the proposal owner.
              * @enum {string}
              */
-            operation_error_code?: "resources_dependency_pending" | "resources_dependency_failed";
+            operation_error_code?: "resources_dependency_pending" | "resources_dependency_failed" | "resources_publication_failed";
         };
         ResourcePage: {
             items: components["schemas"]["Resource"][];
@@ -848,7 +890,7 @@ export interface components {
             state: "published" | "unlisted" | "blocked";
             reason: string;
         };
-        /** @description New complaints require a category, nonblank contact details and one to four evidence entries. Withdrawals and appeals omit category. All requests require a nonblank reason of at most 2000 Unicode characters. For other, explain the violation in reason. A legacy complaint can replay its already accepted request using its original body and idempotency key. */
+        /** @description Complaints require a category, nonblank contact details and one to four evidence entries. Withdrawals and appeals omit category. All requests require a nonblank reason of at most 2000 Unicode characters. For other, explain the violation in reason. */
         Request: {
             /** @enum {string} */
             kind: "withdrawal" | "complaint" | "appeal";
@@ -865,11 +907,12 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             task_id?: string;
+            /** @description Resource ID for the submitting owner's withdrawal or appeal. Omitted from every complaint receipt. */
             resource_id?: string;
             kind?: string;
             decision_reason?: string;
             can_appeal: boolean;
-            /** @description Title snapshot at request submission. Present for an owner request, or when a complaint passed current content admission at submission. Omitted for other complaints and historical requests without an admission snapshot. */
+            /** @description Title snapshot for the submitting owner's withdrawal or appeal. Omitted from every complaint receipt. */
             resource_title?: string;
             category?: components["schemas"]["ViolationCategory"];
         };
@@ -962,6 +1005,8 @@ export interface components {
             /** @description Resources supports purchase delivery. Backend must also check billing availability and merge prices. */
             purchase_available: boolean;
             upload_profiles: components["schemas"]["UploadProfile"][];
+            /** @description Maximum attachments on one resource version. Returned for attachment-aware clients. */
+            max_resource_files?: number;
         };
         UploadProfile: {
             school_id: string;
@@ -1044,6 +1089,16 @@ export interface components {
          * @enum {string}
          */
         ViolationCategory: "illegal_content" | "pornography" | "gambling_drugs" | "fraud" | "violence_threat" | "minors_harm" | "personal_attack" | "harassment_discrimination" | "defamation_rumor" | "privacy_leak" | "impersonation" | "copyright" | "other_ip" | "academic_integrity" | "leaked_exam" | "fake_review" | "wrong_teacher" | "wrong_info" | "spam" | "malware" | "duplicate" | "low_quality" | "author_update" | "other";
+        OwnReviewReference: {
+            resource_id: string;
+        };
+        FileSet: {
+            /** Format: int64 */
+            revision: number;
+            media_version_ids: string[];
+            /** @description Submit the updated attachments for review in the same transaction. */
+            submit?: boolean;
+        };
     };
     responses: never;
     parameters: never;
@@ -1878,6 +1933,97 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["FileLink"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not permitted */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Revision, policy or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Configured resource limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Dependency unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    setResourceFiles: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileSet"];
             };
         };
         responses: {
@@ -2868,7 +3014,10 @@ export interface operations {
     };
     DownloadResource: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Select one attachment in the authorized version. Defaults to its first attachment. */
+                file_version_id?: string;
+            };
             header?: {
                 "If-None-Match"?: string;
                 "If-Range"?: string;
@@ -3591,7 +3740,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Revision, policy or idempotency conflict */
+            /** @description Authorized version has been replaced (resource_version_superseded) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3620,7 +3769,7 @@ export interface operations {
             };
         };
     };
-    DownloadReviewFile: {
+    GetOwnReviewReference: {
         parameters: {
             query?: never;
             header?: never;
@@ -3631,13 +3780,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Authorized complete file or archive */
+            /** @description Authorized resource ID */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/octet-stream": string;
+                    "application/json": components["schemas"]["OwnReviewReference"];
                 };
             };
             /** @description Invalid request */
@@ -3676,7 +3825,84 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Revision, policy or idempotency conflict */
+            /** @description Dependency unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    DownloadReviewFile: {
+        parameters: {
+            query?: {
+                /** @description Use 1 for an inline PDF or raster preview. Other files are available as attachments. */
+                preview?: "1";
+                /** @description Select one attachment in the authorized version. Defaults to its first attachment. */
+                file_version_id?: string;
+            };
+            header?: never;
+            path: {
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized complete file or archive; explicitly requested safe previews use their verified media type. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                    "application/pdf": string;
+                    "image/png": string;
+                    "image/jpeg": string;
+                    "image/gif": string;
+                    "image/webp": string;
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not permitted */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authorized version has been replaced (resource_version_superseded) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3784,7 +4010,10 @@ export interface operations {
     };
     PreviewResource: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Select one attachment in the authorized version. Defaults to its first attachment. */
+                file_version_id?: string;
+            };
             header?: {
                 "If-None-Match"?: string;
                 "If-Range"?: string;

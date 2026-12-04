@@ -60,7 +60,7 @@ func (s *Service) CurrentCapabilities(ctx context.Context) (Capabilities, error)
 }
 
 func (s *Service) capabilities(terms Terms) Capabilities {
-	return Capabilities{UploadProfiles: append([]UploadProfile{}, s.cfg.UploadProfiles...), Terms: terms, AllowedTypes: append([]string{}, s.cfg.AllowedTypes...), MaxFileSize: s.cfg.MaxFileSize, MaxPackageBytes: s.cfg.MaxPackageBytes, MaxPackageFiles: s.cfg.MaxPackageFiles, PurchaseAvailable: true}
+	return Capabilities{UploadProfiles: append([]UploadProfile{}, s.cfg.UploadProfiles...), Terms: terms, AllowedTypes: append([]string{}, s.cfg.AllowedTypes...), MaxFileSize: s.cfg.MaxFileSize, MaxResourceFiles: maxResourceFiles, MaxPackageBytes: s.cfg.MaxPackageBytes, MaxPackageFiles: s.cfg.MaxPackageFiles, PurchaseAvailable: true}
 }
 func (s *Service) Ready(ctx context.Context) error {
 	port, ok := s.repo.(OperationalReader)
@@ -222,7 +222,7 @@ func eventTargetAndRevision(id string, value any) (string, int64) {
 			target = v.ID
 		}
 	case requestCreation:
-		target, revision = v.ResourceID, v.resourceRevision
+		revision = v.resourceRevision
 	case RequestReceipt:
 		if target == "" {
 			target = v.ID

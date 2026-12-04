@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 )
 
 func (s *Service) PutDirectory(ctx context.Context, p Principal, id, key string, in DirectoryWrite) (Directory, error) {
@@ -301,21 +302,28 @@ func (s *Service) Directories(ctx context.Context, p Principal, school, course, 
 	}
 	return out, e
 }
-func (s *Service) directoryResources(ctx context.Context, id string) ([]string, string, error) {
+
+const maxDirectoryPackageCandidates = 10_000
+
+func (s *Service) directoryResources(ctx context.Context, p Principal, id string) ([]string, string, error) {
+	var root Directory
+	if err := s.repo.Transaction(ctx, func(tx Transaction) error {
+		var err error
+		root, err = tx.Directory(id)
+		return err
+	}); err != nil {
+		return nil, "", err
+	}
+	if !root.Enabled {
+		return nil, "", ErrNotFound
+	}
+	if err := s.auth(ctx, p, "package", root.SchoolID); err != nil {
+		return nil, "", err
+	}
 	ids := []string{}
-	school := ""
-	e := s.repo.Transaction(ctx, func(tx Transaction) error {
-		root, e := tx.Directory(id)
-		if e != nil {
-			return e
-		}
-		if !root.Enabled {
-			return ErrNotFound
-		}
-		school = root.SchoolID
+	err := s.repo.Transaction(ctx, func(tx Transaction) error {
 		queue := []string{id}
 		seen := map[string]bool{}
-		maxFiles := s.cfg.MaxPackageFiles * s.cfg.MaxPackageParts
 		for len(queue) > 0 {
 			dir := queue[0]
 			queue = queue[1:]
@@ -346,7 +354,7 @@ func (s *Service) directoryResources(ctx context.Context, id string) ([]string, 
 				}
 				for _, r := range records {
 					ids = append(ids, r.ID)
-					if len(ids) > maxFiles {
+					if len(ids) > maxDirectoryPackageCandidates {
 						return ErrCapacity
 					}
 				}
@@ -358,7 +366,7 @@ func (s *Service) directoryResources(ctx context.Context, id string) ([]string, 
 		}
 		return nil
 	})
-	return ids, school, e
+	return ids, root.SchoolID, err
 }
 func (s *Service) CreatePackage(ctx context.Context, p Principal, key string, in PackageRequest) (Package, error) {
 	var out Package
@@ -386,16 +394,11 @@ func (s *Service) CreatePackage(ctx context.Context, p Principal, key string, in
 	if in.DirectoryID != "" {
 		var e error
 		var dirSchool string
-		ids, dirSchool, e = s.directoryResources(ctx, in.DirectoryID)
+		ids, dirSchool, e = s.directoryResources(ctx, p, in.DirectoryID)
 		if e != nil {
 			return out, e
 		}
-		if dirSchool != "" {
-			if e = s.auth(ctx, p, "package", dirSchool); e != nil {
-				return out, e
-			}
-			schools[dirSchool] = true
-		}
+		schools[dirSchool] = true
 	}
 	seen := map[string]bool{}
 	for _, id := range ids {
@@ -417,24 +420,26 @@ func (s *Service) CreatePackage(ctx context.Context, p Principal, key string, in
 			}
 			return out, e
 		}
-		file := selections[id].Selection
-		if schoolID := selections[id].schoolID; schoolID != "" {
+		selection := selections[id]
+		if schoolID := selection.schoolID; schoolID != "" {
 			schools[schoolID] = true
 		}
-		if file.File.Size > s.cfg.MaxPackageBytes {
-			return out, ErrCapacity
-		}
-		if len(parts) == 0 || len(parts[len(parts)-1].Files) >= s.cfg.MaxPackageFiles || parts[len(parts)-1].Bytes+file.File.Size > s.cfg.MaxPackageBytes {
-			if len(parts) >= s.cfg.MaxPackageParts {
+		for _, file := range selection.files {
+			if file.File.Size > s.cfg.MaxPackageBytes {
 				return out, ErrCapacity
 			}
-			parts = append(parts, PackagePart{Number: len(parts) + 1, Files: []File{}})
-			selected = append(selected, []Selection{})
+			if len(parts) == 0 || len(parts[len(parts)-1].Files) >= s.cfg.MaxPackageFiles || parts[len(parts)-1].Bytes+file.File.Size > s.cfg.MaxPackageBytes {
+				if len(parts) >= s.cfg.MaxPackageParts {
+					return out, ErrCapacity
+				}
+				parts = append(parts, PackagePart{Number: len(parts) + 1, Files: []File{}})
+				selected = append(selected, []Selection{})
+			}
+			n := len(parts) - 1
+			parts[n].Files = append(parts[n].Files, file.File)
+			parts[n].Bytes += file.File.Size
+			selected[n] = append(selected[n], file)
 		}
-		n := len(parts) - 1
-		parts[n].Files = append(parts[n].Files, file.File)
-		parts[n].Bytes += file.File.Size
-		selected[n] = append(selected[n], file)
 	}
 	if len(parts) == 0 {
 		return out, ErrNotFound
@@ -484,8 +489,7 @@ func (s *Service) verifyPackageSelections(ctx context.Context, p Principal, grou
 			if e := itemErrs[old.ResourceID]; e != nil {
 				return e
 			}
-			current := selections[old.ResourceID]
-			if current.VersionID != old.VersionID || current.ReferenceID != old.ReferenceID {
+			if !slices.Contains(selections[old.ResourceID].files, old) {
 				return ErrConflict
 			}
 		}

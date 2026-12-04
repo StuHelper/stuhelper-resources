@@ -201,8 +201,8 @@ func (t *transaction) SaveRequest(v resources.RequestRecord) error {
 func (t *transaction) Job(id string) (resources.Job, error) {
 	return read[resources.Job](t, `SELECT data FROM resources.jobs WHERE id=$1`, id)
 }
-func (t *transaction) FailedReleaseJob(resourceID string) (resources.Job, error) {
-	return read[resources.Job](t, `SELECT data FROM resources.jobs WHERE data->>'ResourceID'=$1 AND data->>'Kind' IN ('release','retire_publication') AND state='failed' ORDER BY available_at,id LIMIT 1`, resourceID)
+func (t *transaction) FailedCleanupJob(resourceID string) (resources.Job, error) {
+	return read[resources.Job](t, `SELECT data FROM resources.jobs WHERE data->>'ResourceID'=$1 AND data->>'Kind' IN ('release','retire_publication','review_withdrawal') AND state='failed' ORDER BY available_at,id LIMIT 1`, resourceID)
 }
 func (t *transaction) SaveJob(v resources.Job) error {
 	return t.save(`INSERT INTO resources.jobs(id,state,available_at,lease_until,completed_at,data) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO UPDATE SET state=excluded.state,available_at=excluded.available_at,lease_until=excluded.lease_until,completed_at=excluded.completed_at,data=excluded.data`, v, v.ID, v.State, v.AvailableAt, v.LeaseUntil, v.CompletedAt)
@@ -359,10 +359,32 @@ func (t *transaction) Requests(p resources.Principal, n int, after string) ([]re
 	return list[resources.RequestRecord](t, `SELECT data FROM resources.requests WHERE data->'Reporter'=$1::jsonb AND id COLLATE "C">$2 ORDER BY id COLLATE "C" LIMIT $3`, string(encoded), after, n)
 }
 
+func (t *transaction) RequestScopes(p resources.Principal, ids []string) (map[string]string, error) {
+	encoded, err := json.Marshal(p)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT q.id,r.school_id FROM resources.requests q
+		JOIN resources.records r ON r.id=q.resource_id WHERE q.id=ANY($1::text[]) AND q.data->'Reporter'=$2::jsonb`, ids, string(encoded))
+	if err != nil {
+		return nil, safe(err)
+	}
+	defer rows.Close()
+	out := make(map[string]string, len(ids))
+	for rows.Next() {
+		var id, school string
+		if err := rows.Scan(&id, &school); err != nil {
+			return nil, safe(err)
+		}
+		out[id] = school
+	}
+	return out, safe(rows.Err())
+}
+
 func (t *transaction) DeleteDraftRecord(v resources.Record) error {
 	var linked bool
 	e := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT 1 FROM resources.requests WHERE resource_id=$1) OR EXISTS(SELECT 1 FROM resources.grants WHERE resource_id=$1) OR EXISTS(SELECT 1 FROM resources.purchases WHERE resource_id=$1)
- OR EXISTS(SELECT 1 FROM resources.jobs WHERE data->>'ResourceID'=$1 AND data->>'Kind' IN ('publish','release') AND state <> 'done')`, v.ID).Scan(&linked)
+ OR EXISTS(SELECT 1 FROM resources.jobs WHERE data->>'ResourceID'=$1 AND data->>'Kind' IN ('publish','release','review_withdrawal') AND state <> 'done')`, v.ID).Scan(&linked)
 	if e != nil {
 		return safe(e)
 	}
@@ -407,9 +429,13 @@ func (t *transaction) RetainsSource(mediaVersionID string) (bool, error) {
 	var keep bool
 	err := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS (
         SELECT 1 FROM resources.versions v JOIN resources.records r ON r.id=v.resource_id
-        WHERE v.data->'Version'->'file'->>'version_id'=$1 AND r.data->>'ProposalID'=v.id
-        AND v.data->'Version'->>'state' IN ('pending','preparing')
-        AND (r.state='blocked' OR COALESCE((v.data->>'RestoreRevision')::bigint,0)>0)
+        WHERE (v.data->'Version'->'file'->>'version_id'=$1
+            OR v.data->'Version'->'files' @> jsonb_build_array(jsonb_build_object('version_id',$1::text)))
+        AND r.proposal_id=v.id
+        AND v.data->'Version'->>'state' IN ('draft','pending','preparing')
+        AND (v.data->>'RetainAttachments'='true'
+            OR (v.data->'Version'->>'state' IN ('pending','preparing')
+                AND (r.state='blocked' OR COALESCE((v.data->>'RestoreRevision')::bigint,0)>0)))
     )`, mediaVersionID).Scan(&keep)
 	return keep, safe(err)
 }

@@ -174,8 +174,17 @@ func (f *files) Archive(_ context.Context, _ resources.Principal, items []resour
 type moderation struct {
 	mu          sync.Mutex
 	items       map[string]resources.ReviewSubmission
+	withdrawals map[string]resources.ReviewWithdrawal
+	blockedTerm string
+	policyErr   error
 	requests    int
 	lastRequest resources.Request
+}
+
+func (m *moderation) Check(_ context.Context, _ string, title, description string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.blockedTerm != "" && strings.Contains(title+" "+description, m.blockedTerm), m.policyErr
 }
 
 func (m *moderation) Submit(_ context.Context, key string, in resources.ReviewSubmission) (string, error) {
@@ -184,11 +193,20 @@ func (m *moderation) Submit(_ context.Context, key string, in resources.ReviewSu
 	m.items[key] = in
 	return "task-" + key[:12], nil
 }
-func (m *moderation) Request(_ context.Context, key, id string, _ resources.Principal, in resources.Request) (string, error) {
+func (m *moderation) Withdraw(_ context.Context, key string, in resources.ReviewWithdrawal) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.withdrawals == nil {
+		m.withdrawals = map[string]resources.ReviewWithdrawal{}
+	}
+	m.withdrawals[key] = in
+	return nil
+}
+func (m *moderation) Request(_ context.Context, key string, in resources.RequestDelivery) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.requests++
-	m.lastRequest = in
+	m.lastRequest = in.Request
 	return "request-" + key[:12], nil
 }
 
@@ -483,7 +501,11 @@ func TestDirectoryPackagesOmitUnauthorizedAndRecheckRights(t *testing.T) {
 		t.Fatal(e)
 	}
 	ids := []string{}
-	for n, access := range []string{"public", "public", "restricted"} {
+	for n := range 2 + h.cfg.MaxPackageFiles*h.cfg.MaxPackageParts {
+		access := "restricted"
+		if n < 2 {
+			access = "public"
+		}
 		r := h.draft(t, fmt.Sprintf("dir-%d", n), access)
 		meta := r.Proposal.Metadata
 		meta.DirectoryID = "child"
@@ -504,8 +526,13 @@ func TestDirectoryPackagesOmitUnauthorizedAndRecheckRights(t *testing.T) {
 	}
 	var output bytes.Buffer
 	must(t, h.s.DownloadPackage(h.ctx, reader, bundle.ID, 1, &output))
-	if strings.Contains(output.String(), ids[2]) {
-		t.Fatal("unauthorized resource included")
+	for _, id := range ids[2:] {
+		if strings.Contains(output.String(), id) {
+			t.Fatal("unauthorized resource included", id)
+		}
+	}
+	if _, e = h.s.CreatePackage(h.ctx, manager, "larger-package", resources.PackageRequest{DirectoryID: "root"}); !errors.Is(e, resources.ErrCapacity) {
+		t.Fatal("the accessible files exceed the part limit", e)
 	}
 	h.auth.set(reader.Key()+":download.public", true)
 	if _, e = h.s.GetPackage(h.ctx, reader, bundle.ID); !errors.Is(e, resources.ErrDenied) {
@@ -698,7 +725,9 @@ func TestModerationDeliveryReplayAfterPublicationAndStateChanges(t *testing.T) {
 	must(t, e)
 	decision := resources.Decision{ID: "trusted-decision", VersionID: submitted.Proposal.ID, Revision: submitted.Revision, Action: "publish", Reason: "Reviewed"}
 	_, e = h.s.ApplyContentDecision(h.ctx, manager, decision)
-	must(t, e)
+	if !errors.Is(e, resources.ErrPublicationPending) {
+		t.Fatal("publication decision did not enter pending delivery", e)
+	}
 	h.drain(t)
 	result, e := h.s.ApplyContentDecision(h.ctx, manager, decision)
 	must(t, e)
