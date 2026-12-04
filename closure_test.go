@@ -69,7 +69,7 @@ func TestClosedUploaderKeepsFilesAndCopyrightWithoutPublicAccountLink(t *testing
 		t.Fatal("closed uploader mutated existing draft", draftCheck)
 	}
 	// Administrators retain management actions on historical records of closed owners.
-	unlisted, e := h.s.SetState(h.ctx, manager, item.ID, "admin-unlist-closed", r.StateChange{Revision: item.Revision, State: "unlisted", Reason: "管理维护"})
+	unlisted, e := h.s.SetState(h.ctx, manager, item.ID, "admin-unlist-closed", r.StateChange{Revision: item.Revision, State: "unlisted"})
 	must(t, e)
 	if unlisted.State != "unlisted" {
 		t.Fatal("admin state change failed on closed owner record", unlisted)

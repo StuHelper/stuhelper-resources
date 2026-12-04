@@ -78,7 +78,7 @@ func TestPublishMediaReferenceReleasedOnConcurrentTaxonomyChangeBlockAndFailedRe
 	item, e = h.s.Submit(h.ctx, uploader, item.ID, "sub-race-cat", r.Command{Revision: item.Revision})
 	must(t, e)
 	h.drain(t)
-	item, e = h.s.ApplyDecision(h.ctx, manager, item.ID, "app-race-cat", r.Decision{ID: "dec-race-cat", Revision: item.Revision, VersionID: item.Proposal.ID, Action: "approve"})
+	item, e = h.s.ApplyDecision(h.ctx, manager, item.ID, "app-race-cat", r.AdminDecision{ID: "dec-race-cat", Revision: item.Revision, VersionID: item.Proposal.ID, Action: "approve"})
 	must(t, e)
 
 	var createdRef string
@@ -125,7 +125,7 @@ func TestPublishMediaReferenceReleasedOnConcurrentTaxonomyChangeBlockAndFailedRe
 	blockedItem, e = h2.s.Submit(h2.ctx, uploader, blockedItem.ID, "sub-block", r.Command{Revision: blockedItem.Revision})
 	must(t, e)
 	h2.drain(t)
-	blockedItem, e = h2.s.ApplyDecision(h2.ctx, manager, blockedItem.ID, "app-block", r.Decision{ID: "dec-block", Revision: blockedItem.Revision, VersionID: propID, Action: "approve"})
+	blockedItem, e = h2.s.ApplyDecision(h2.ctx, manager, blockedItem.ID, "app-block", r.AdminDecision{ID: "dec-block", Revision: blockedItem.Revision, VersionID: propID, Action: "approve"})
 	must(t, e)
 
 	// First attempt creates ref-async-... with ready=false and stores ReferenceID on version.
@@ -137,7 +137,7 @@ func TestPublishMediaReferenceReleasedOnConcurrentTaxonomyChangeBlockAndFailedRe
 	asyncRef := "ref-async-" + propID[:8]
 
 	// Administrator blocks the resource while media preparation is pending.
-	_, e = h2.s.SetState(h2.ctx, manager, blockedItem.ID, "block-preparing", r.StateChange{Revision: blockedItem.Revision, State: "blocked", Reason: "违规封禁"})
+	_, e = h2.s.SetState(h2.ctx, manager, blockedItem.ID, "block-preparing", r.StateChange{Revision: blockedItem.Revision, State: "blocked"})
 	must(t, e)
 	h2.clock.Add(time.Minute)
 	h2.drain(t)
@@ -161,7 +161,7 @@ func TestPublishMediaReferenceReleasedOnConcurrentTaxonomyChangeBlockAndFailedRe
 	requeueItem, e = h3.s.Submit(h3.ctx, uploader, requeueItem.ID, "sub-req", r.Command{Revision: requeueItem.Revision})
 	must(t, e)
 	h3.drain(t)
-	requeueItem, e = h3.s.ApplyDecision(h3.ctx, manager, requeueItem.ID, "app-req", r.Decision{ID: "dec-req", Revision: requeueItem.Revision, VersionID: requeueProp, Action: "approve"})
+	requeueItem, e = h3.s.ApplyDecision(h3.ctx, manager, requeueItem.ID, "app-req", r.AdminDecision{ID: "dec-req", Revision: requeueItem.Revision, VersionID: requeueProp, Action: "approve"})
 	must(t, e)
 	_, e = h3.s.ProcessOne(h3.ctx, "worker")
 	must(t, e)
@@ -209,14 +209,14 @@ func TestTemporaryBlockKeepsPendingReviewRecoverable(t *testing.T) {
 	must(t, err)
 	pending, err := h.s.Submit(h.ctx, uploader, pub.ID, "resubmit", r.Command{Revision: correction.Revision})
 	must(t, err)
-	blocked, err := h.s.SetState(h.ctx, manager, pub.ID, "temporary-block", r.StateChange{Revision: pending.Revision, State: "blocked", Reason: "临时停用"})
+	blocked, err := h.s.SetState(h.ctx, manager, pub.ID, "temporary-block", r.StateChange{Revision: pending.Revision, State: "blocked"})
 	must(t, err)
 	for i := 0; i < h.cfg.MaxAttempts; i++ {
 		h.clock.Add(time.Hour)
 		_, err = h.s.ProcessOne(h.ctx, "blocked-worker")
 		must(t, err)
 	}
-	_, err = h.s.SetState(h.ctx, manager, pub.ID, "restore", r.StateChange{Revision: blocked.Revision, State: "published", Reason: "恢复"})
+	_, err = h.s.SetState(h.ctx, manager, pub.ID, "restore", r.StateChange{Revision: blocked.Revision, State: "published"})
 	must(t, err)
 	// Restoring the resource automatically requeues the waiting review.
 	h.drain(t)
@@ -241,7 +241,7 @@ func TestBlockedApprovedProposalRestartsWithFreshOperationAndSourceRetention(t *
 			h.drain(t)
 			version := next.Proposal.ID
 			file := next.Proposal.File.VersionID
-			next, err = h.s.ApplyDecision(h.ctx, manager, pub.ID, "approve-new", r.Decision{ID: "approved", Revision: next.Revision, VersionID: version, Action: "approve"})
+			next, err = h.s.ApplyDecision(h.ctx, manager, pub.ID, "approve-new", r.AdminDecision{ID: "approved", Revision: next.Revision, VersionID: version, Action: "approve"})
 			must(t, err)
 			f := &hookedFiles{files: h.files}
 			f.asyncOnce.Store(true)
@@ -266,7 +266,7 @@ func TestBlockedApprovedProposalRestartsWithFreshOperationAndSourceRetention(t *
 					action, state = "hide", "blocked"
 				}
 				if path == "admin" {
-					out, e := h.s.SetState(h.ctx, manager, pub.ID, action, r.StateChange{Revision: in.Revision, State: state, Reason: "policy"})
+					out, e := h.s.SetState(h.ctx, manager, pub.ID, action, r.StateChange{Revision: in.Revision, State: state})
 					must(t, e)
 					return out
 				}
@@ -305,15 +305,15 @@ func TestPublishResultArrivingAfterUnblockCannotReplaceNewReference(t *testing.T
 	pending, err := h.s.Submit(h.ctx, uploader, draft.ID, "submit", r.Command{Revision: draft.Revision})
 	must(t, err)
 	h.drain(t)
-	approved, err := h.s.ApplyDecision(h.ctx, manager, draft.ID, "approve", r.Decision{ID: "approved", VersionID: draft.Proposal.ID, Revision: pending.Revision, Action: "approve"})
+	approved, err := h.s.ApplyDecision(h.ctx, manager, draft.ID, "approve", r.AdminDecision{ID: "approved", VersionID: draft.Proposal.ID, Revision: pending.Revision, Action: "approve"})
 	must(t, err)
 	files := &hookedFiles{files: h.files}
 	var late string
 	files.onPublish = func(_ r.Publication, ref string) {
 		late = ref
-		blocked, e := h.s.SetState(h.ctx, manager, draft.ID, "block", r.StateChange{Revision: approved.Revision, State: "blocked", Reason: "manual"})
+		blocked, e := h.s.SetState(h.ctx, manager, draft.ID, "block", r.StateChange{Revision: approved.Revision, State: "blocked"})
 		must(t, e)
-		_, e = h.s.SetState(h.ctx, manager, draft.ID, "restore", r.StateChange{Revision: blocked.Revision, State: "published", Reason: "restore"})
+		_, e = h.s.SetState(h.ctx, manager, draft.ID, "restore", r.StateChange{Revision: blocked.Revision, State: "published"})
 		must(t, e)
 	}
 	h.s, err = r.New(h.repo, r.Dependencies{Authority: h.auth, Catalog: h.catalog, Files: files, Moderation: h.moderation}, h.cfg)
@@ -340,7 +340,7 @@ func TestWithdrawnOrDeletedProposalStopsRetainingSource(t *testing.T) {
 			must(t, err)
 			pending, err := h.s.Submit(h.ctx, uploader, pub.ID, "submit-new", r.Command{Revision: correction.Revision})
 			must(t, err)
-			blocked, err := h.s.SetState(h.ctx, manager, pub.ID, "block", r.StateChange{Revision: pending.Revision, State: "blocked", Reason: "hold"})
+			blocked, err := h.s.SetState(h.ctx, manager, pub.ID, "block", r.StateChange{Revision: pending.Revision, State: "blocked"})
 			must(t, err)
 			file := pending.Proposal.File.VersionID
 			keep, err := h.s.RetainsSource(h.ctx, manager, file)
@@ -350,7 +350,7 @@ func TestWithdrawnOrDeletedProposalStopsRetainingSource(t *testing.T) {
 			if action == "delete" {
 				_, err = h.s.ApplyContentDecision(h.ctx, manager, r.Decision{ID: "delete", VersionID: pub.Current.ID, Revision: blocked.Revision, Action: "delete", Reason: "removed"})
 			} else {
-				restored, e := h.s.SetState(h.ctx, manager, pub.ID, "restore", r.StateChange{Revision: blocked.Revision, State: "published", Reason: "restore"})
+				restored, e := h.s.SetState(h.ctx, manager, pub.ID, "restore", r.StateChange{Revision: blocked.Revision, State: "published"})
 				must(t, e)
 				_, err = h.s.WithdrawProposal(h.ctx, uploader, pub.ID, "withdraw", r.Command{Revision: restored.Revision})
 			}

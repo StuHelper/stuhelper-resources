@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"time"
 )
 
 func (s *Service) PutDirectory(ctx context.Context, p Principal, id, key string, in DirectoryWrite) (Directory, error) {
@@ -394,7 +395,7 @@ func (s *Service) CreatePackage(ctx context.Context, p Principal, key string, in
 	if !p.Valid() {
 		return out, ErrUnauthenticated
 	}
-	if !validID(key) || in.DirectoryID == "" && len(in.ResourceIDs) == 0 || in.DirectoryID != "" && len(in.ResourceIDs) > 0 || !optionalID(in.DirectoryID) || len(in.ResourceIDs) > s.cfg.MaxPackageFiles*s.cfg.MaxPackageParts {
+	if !validID(key) || in.DirectoryID == "" && len(in.ResourceIDs) == 0 || in.DirectoryID != "" && len(in.ResourceIDs) > 0 || !optionalID(in.DirectoryID) {
 		return out, ErrInput
 	}
 	s = s.withRequestAuthority()
@@ -409,6 +410,13 @@ func (s *Service) CreatePackage(ctx context.Context, p Principal, key string, in
 			return Package{}, e
 		}
 		return checked.Package, nil
+	}
+	policy, err := s.currentUploadPolicy(ctx)
+	if err != nil {
+		return out, err
+	}
+	if len(in.ResourceIDs) > policy.MaxPackageFiles*policy.MaxPackageParts {
+		return out, ErrInput
 	}
 	ids := in.ResourceIDs
 	schools := map[string]bool{}
@@ -446,11 +454,11 @@ func (s *Service) CreatePackage(ctx context.Context, p Principal, key string, in
 			schools[schoolID] = true
 		}
 		for _, file := range selection.files {
-			if file.File.Size > s.cfg.MaxPackageBytes {
+			if file.File.Size > policy.MaxPackageBytes {
 				return out, ErrCapacity
 			}
-			if len(parts) == 0 || len(parts[len(parts)-1].Files) >= s.cfg.MaxPackageFiles || parts[len(parts)-1].Bytes+file.File.Size > s.cfg.MaxPackageBytes {
-				if len(parts) >= s.cfg.MaxPackageParts {
+			if len(parts) == 0 || len(parts[len(parts)-1].Files) >= policy.MaxPackageFiles || parts[len(parts)-1].Bytes+file.File.Size > policy.MaxPackageBytes {
+				if len(parts) >= policy.MaxPackageParts {
 					return out, ErrCapacity
 				}
 				parts = append(parts, PackagePart{Number: len(parts) + 1, Files: []File{}})
@@ -472,7 +480,7 @@ func (s *Service) CreatePackage(ctx context.Context, p Principal, key string, in
 		}
 	}
 	replayed, e := s.mutationWithReplay(ctx, p, "package", "", auditSchool, key, "", in, &mutationBudget{}, func(tx Transaction) (any, error) {
-		out = Package{ID: newID(), Parts: parts, ExpiresAt: s.now().Add(s.cfg.PackageTTL)}
+		out = Package{ID: newID(), Parts: parts, ExpiresAt: s.now().Add(time.Duration(policy.PackageTTLSeconds) * time.Second)}
 		if e := tx.SavePackage(PackageRecord{Package: out, Owner: p, Selections: selected}); e != nil {
 			return nil, e
 		}

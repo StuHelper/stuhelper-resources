@@ -173,6 +173,9 @@ func (s *Service) saveFileSet(ctx context.Context, tx Transaction, p Principal, 
 	if err != nil {
 		return nil, err
 	}
+	if err = s.checkAttachmentsPolicy(tx, version.Version, evidence...); err != nil {
+		return nil, err
+	}
 	files := make([]File, 0, len(evidence))
 	for _, file := range evidence {
 		if file.Access != version.Version.Metadata.Access {

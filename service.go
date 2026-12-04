@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -15,7 +16,7 @@ type Service struct {
 }
 
 func New(repo Repository, deps Dependencies, cfg Config) (*Service, error) {
-	if repo == nil || deps.Authority == nil || deps.Catalog == nil || deps.Files == nil || deps.Moderation == nil || (deps.TermsSource == nil && !validTerms(cfg.Terms)) || len(cfg.UploadProfiles) > 100 || len(cfg.AllowedTypes) == 0 || len(cfg.AllowedTypes) > 100 || cfg.MaxFileSize < 1 || cfg.MaxFileSize > 1<<30 || cfg.MaxPackageBytes < cfg.MaxFileSize || cfg.MaxPackageBytes > 4<<30 || cfg.MaxPackageFiles < 1 || cfg.MaxPackageFiles > 100 || cfg.MaxPackageParts < 1 || cfg.MaxPackageParts > 100 || cfg.MaxDirectoryDepth < 1 || cfg.MaxDirectoryDepth > 16 || cfg.MaxRecords < 1 || cfg.MaxRecords > 1000000 || cfg.MaxOperations < 1 || cfg.MaxOperations > 10000000 || cfg.MaxJobs < 1 || cfg.MaxJobs > 100000 || cfg.OperationTimeout < time.Second || cfg.OperationTimeout > time.Minute || cfg.PackageTTL < time.Minute || cfg.PackageTTL > time.Hour || cfg.Lease < 2*cfg.OperationTimeout || cfg.Lease > 10*time.Minute || cfg.MaxAttempts < 1 || cfg.MaxAttempts > 10 {
+	if repo == nil || deps.Authority == nil || deps.Catalog == nil || deps.Files == nil || deps.Moderation == nil || (deps.TermsSource == nil && !validTerms(cfg.Terms)) || len(cfg.UploadProfiles) > 100 || cfg.MaxDirectoryDepth < 1 || cfg.MaxDirectoryDepth > 16 || cfg.MaxRecords < 1 || cfg.MaxRecords > 1000000 || cfg.MaxOperations < 1 || cfg.MaxOperations > 10000000 || cfg.MaxJobs < 1 || cfg.MaxJobs > 100000 || cfg.OperationTimeout < time.Second || cfg.OperationTimeout > time.Minute || cfg.Lease < 2*cfg.OperationTimeout || cfg.Lease > 10*time.Minute || cfg.MaxAttempts < 1 || cfg.MaxAttempts > 10 {
 		return nil, ErrInput
 	}
 	seenPurpose := map[string]bool{}
@@ -28,10 +29,10 @@ func New(repo Repository, deps Dependencies, cfg Config) (*Service, error) {
 		seenPurpose[up.Purpose] = true
 		seenBinding[binding] = true
 	}
-	for _, kind := range cfg.AllowedTypes {
-		if kind == "" || !text(kind, 200) {
-			return nil, ErrInput
-		}
+	cfg.AllowedTypes = slices.Clone(cfg.AllowedTypes)
+	cfg.UploadPolicyLimits = cfg.policyCeilings()
+	if !cfg.UploadPolicyLimits.valid() || !cfg.initialUploadPolicy().valid(cfg.UploadPolicyLimits) || cfg.PackageTTL < time.Minute || cfg.PackageTTL > time.Hour {
+		return nil, ErrInput
 	}
 	clock := cfg.Clock
 	if clock == nil {
@@ -48,7 +49,9 @@ func (s *Service) OperationTimeout() time.Duration { return s.cfg.OperationTimeo
 
 // Capabilities returns static configuration. Use CurrentCapabilities when a
 // managed source provides the original-upload license.
-func (s *Service) Capabilities() Capabilities { return s.capabilities(s.cfg.Terms) }
+func (s *Service) Capabilities() Capabilities {
+	return s.capabilities(s.cfg.Terms, s.cfg.initialUploadPolicy())
+}
 
 // CurrentCapabilities resolves the license that a new original upload must accept.
 func (s *Service) CurrentCapabilities(ctx context.Context) (Capabilities, error) {
@@ -56,11 +59,15 @@ func (s *Service) CurrentCapabilities(ctx context.Context) (Capabilities, error)
 	if err != nil {
 		return Capabilities{}, err
 	}
-	return s.capabilities(terms), nil
+	policy, err := s.currentUploadPolicy(ctx)
+	if err != nil {
+		return Capabilities{}, err
+	}
+	return s.capabilities(terms, policy), nil
 }
 
-func (s *Service) capabilities(terms Terms) Capabilities {
-	return Capabilities{UploadProfiles: append([]UploadProfile{}, s.cfg.UploadProfiles...), Terms: terms, AllowedTypes: append([]string{}, s.cfg.AllowedTypes...), MaxFileSize: s.cfg.MaxFileSize, MaxResourceFiles: maxResourceFiles, MaxPackageBytes: s.cfg.MaxPackageBytes, MaxPackageFiles: s.cfg.MaxPackageFiles, PurchaseAvailable: true}
+func (s *Service) capabilities(terms Terms, policy UploadPolicy) Capabilities {
+	return Capabilities{UploadProfiles: append([]UploadProfile{}, s.cfg.UploadProfiles...), Terms: terms, AllowedTypes: policy.AllowedTypes, MaxFileSize: policy.MaxFileSize, MaxResourceFiles: maxResourceFiles, MaxPackageBytes: policy.MaxPackageBytes, MaxPackageFiles: policy.MaxPackageFiles, PurchaseAvailable: true}
 }
 func (s *Service) Ready(ctx context.Context) error {
 	port, ok := s.repo.(OperationalReader)
@@ -220,6 +227,8 @@ func eventTargetAndRevision(id string, value any) (string, int64) {
 		if v.Revision > 0 {
 			revision = v.Revision
 		}
+	case UploadPolicy:
+		revision = v.Revision
 	case Package:
 		if target == "" {
 			target = v.ID
@@ -310,7 +319,7 @@ func (s *Service) mutationWithReplay(ctx context.Context, p Principal, action, s
 			return ErrUnavailable
 		}
 		auditTarget, revision := eventTargetAndRevision(id, value)
-		if e = tx.Event(Event{Reason: auditReason(input), ID: operation, Type: "resources." + action + ".v1", ResourceID: auditTarget, SchoolID: auditSchool, Actor: p.Key(), Revision: revision, Time: s.now()}); e != nil {
+		if e = tx.Event(Event{ID: operation, Type: "resources." + action + ".v1", ResourceID: auditTarget, SchoolID: auditSchool, Actor: p.Key(), Revision: revision, Time: s.now()}); e != nil {
 			return e
 		}
 		if e = tx.SaveReplay(Replay{Key: operation, Digest: digest, Result: data}); e != nil {
@@ -419,17 +428,4 @@ func (s *Service) ReadCategories(ctx context.Context, p Principal, limit int, af
 		}
 	}
 	return s.Categories(ctx, limit, after, disabled)
-}
-
-// Only explicit operation reasons enter audit; never serialize arbitrary input.
-func auditReason(input any) string {
-	switch v := input.(type) {
-	case StateChange:
-		return v.Reason
-	case Decision:
-		return v.Reason
-	case Request:
-		return ""
-	}
-	return ""
 }

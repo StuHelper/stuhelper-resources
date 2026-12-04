@@ -114,7 +114,7 @@ func (s *Service) inspectDraftFile(ctx context.Context, p Principal, schoolID, m
 	if file.SchoolID != schoolID {
 		return FileEvidence{}, ErrDenied
 	}
-	if file.Owner != p || file.Module != "resources" || file.File.VersionID != mediaVersionID || !validFilename(file.File.Filename) || file.File.Size < 1 || file.File.Size > s.cfg.MaxFileSize || !slices.Contains(s.cfg.AllowedTypes, file.File.ContentType) || !digestPattern.MatchString(file.File.SHA256) || !slices.Contains([]string{"awaiting_approval", "approved", "ready"}, file.State) {
+	if file.Owner != p || file.Module != "resources" || file.File.VersionID != mediaVersionID || !validFilename(file.File.Filename) || file.File.Size < 1 || !digestPattern.MatchString(file.File.SHA256) || !slices.Contains([]string{"awaiting_approval", "approved", "ready"}, file.State) {
 		return FileEvidence{}, ErrDenied
 	}
 	return file, nil
@@ -211,6 +211,9 @@ func (s *Service) CreateDraft(ctx context.Context, p Principal, key string, in D
 		r := Record{ID: newID(), Owner: p, SchoolID: in.Metadata.Associations.SchoolID, Revision: 1, State: "draft", ProposalID: newID(), NextVersion: 2, CreatedAt: now}
 		v := VersionRecord{ResourceID: r.ID, Version: Version{ID: r.ProposalID, Number: 1, Metadata: metadata, Category: category, State: "draft", CreatedAt: now}}
 		if attached != nil {
+			if e = s.checkAttachmentsPolicy(tx, Version{}, *attached); e != nil {
+				return nil, e
+			}
 			v.Version.File = &attached.File
 			v.FileOwner = attached.Owner
 		}
@@ -466,6 +469,9 @@ func (s *Service) UpdateDraft(ctx context.Context, p Principal, id, key string, 
 			proposal.FileOwner = Principal{}
 		}
 		if attached != nil {
+			if e = s.checkAttachmentsPolicy(tx, proposal.Version, *attached); e != nil {
+				return nil, e
+			}
 			if e = proposal.Version.setPrimaryFile(attached.File); e != nil {
 				return nil, e
 			}
@@ -552,6 +558,9 @@ func (s *Service) AttachFile(ctx context.Context, p Principal, id, key string, i
 		}
 		v.Version.Metadata.Origin, e = s.bindCurrentConsent(ctx, v.Version.Metadata.Origin)
 		if e != nil {
+			return nil, e
+		}
+		if e = s.checkAttachmentsPolicy(tx, v.Version, file); e != nil {
 			return nil, e
 		}
 		if e = v.Version.setPrimaryFile(file.File); e != nil {
@@ -913,12 +922,12 @@ func (s *Service) DeleteDraft(ctx context.Context, p Principal, id, key string, 
 	}, &out)
 	return out, e
 }
-func (s *Service) ApplyDecision(ctx context.Context, p Principal, id, key string, in Decision) (Resource, error) {
+func (s *Service) ApplyDecision(ctx context.Context, p Principal, id, key string, in AdminDecision) (Resource, error) {
 	var out Resource
 	if !p.Valid() {
 		return out, ErrUnauthenticated
 	}
-	if !validID(id) || !validID(key) || !validID(in.ID) || in.Revision < 1 || !validID(in.VersionID) || !slices.Contains([]string{"approve", "reject"}, in.Action) || !text(in.Reason, 2000) {
+	if !validID(id) || !validID(key) || !validID(in.ID) || in.Revision < 1 || !validID(in.VersionID) || !slices.Contains([]string{"approve", "reject"}, in.Action) {
 		return out, ErrInput
 	}
 	r, e := s.record(ctx, id)
@@ -938,7 +947,8 @@ func (s *Service) ApplyDecision(ctx context.Context, p Principal, id, key string
 		if e != nil {
 			return nil, e
 		}
-		if e = s.applyProposalDecision(tx, r, &v, in, in.Action == "approve"); e != nil {
+		decision := Decision{ID: in.ID, Revision: in.Revision, VersionID: in.VersionID, Action: in.Action}
+		if e = s.applyProposalDecision(tx, r, &v, decision, decision.Action == "approve"); e != nil {
 			return nil, e
 		}
 		r.Revision++

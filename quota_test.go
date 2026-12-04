@@ -58,13 +58,13 @@ func TestQuotaIsolationKeepsSafetyActionsAvailableAndEnforcesExactCaps(t *testin
 		t.Fatal("grant was not revoked", revoked)
 	}
 
-	rejected, e := tightSvc.ApplyDecision(h.ctx, manager, pendingDraft.ID, "emergency-reject", r.Decision{ID: "dec-reject", Revision: pendingDraft.Revision, VersionID: pendingDraft.Proposal.ID, Action: "reject", Reason: "违规内容"})
+	rejected, e := tightSvc.ApplyDecision(h.ctx, manager, pendingDraft.ID, "emergency-reject", r.AdminDecision{ID: "dec-reject", Revision: pendingDraft.Revision, VersionID: pendingDraft.Proposal.ID, Action: "reject"})
 	must(t, e)
 	if rejected.Proposal == nil || rejected.Proposal.State != "rejected" {
 		t.Fatal("pending proposal was not rejected", rejected)
 	}
 
-	unlisted, e := tightSvc.SetState(h.ctx, manager, published.ID, "emergency-unlist", r.StateChange{Revision: published.Revision, State: "unlisted", Reason: "紧急下架"})
+	unlisted, e := tightSvc.SetState(h.ctx, manager, published.ID, "emergency-unlist", r.StateChange{Revision: published.Revision, State: "unlisted"})
 	must(t, e)
 	if unlisted.State != "unlisted" {
 		t.Fatal("resource was not unlisted", unlisted)

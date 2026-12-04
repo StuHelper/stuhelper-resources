@@ -85,7 +85,7 @@ func TestUIResourceVisibleCountsNewestTypesAndOwnerSummary(t *testing.T) {
 	if err != nil || counts.Total != 2 || len(counts.Courses) != 2 || counts.Courses[0].Count != 2 || counts.Courses[1].Count != 0 {
 		t.Fatal("counts", counts, err)
 	}
-	_, err = h.s.SetState(h.ctx, manager, second.ID, "hide-newer", r.StateChange{Revision: second.Revision, State: "unlisted", Reason: "Synthetic hide"})
+	_, err = h.s.SetState(h.ctx, manager, second.ID, "hide-newer", r.StateChange{Revision: second.Revision, State: "unlisted"})
 	must(t, err)
 	counts, err = h.s.Counts(h.ctx, reader, r.Filter{SchoolID: "school", Query: "学习"}, []string{"course"})
 	page, listErr := h.s.List(h.ctx, reader, r.Filter{SchoolID: "school", Query: "学习", Limit: 100}, false, false)
