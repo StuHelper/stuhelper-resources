@@ -1,4 +1,13 @@
 CREATE SCHEMA IF NOT EXISTS resources;
+
+CREATE TABLE IF NOT EXISTS resources.list_cursor_key (
+ singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+ key bytea NOT NULL CHECK (octet_length(key) = 32)
+);
+INSERT INTO resources.list_cursor_key(key)
+ VALUES (sha256(uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid())))
+ ON CONFLICT (singleton) DO NOTHING;
+REVOKE ALL ON resources.list_cursor_key FROM PUBLIC;
 CREATE TABLE IF NOT EXISTS resources.categories (id text PRIMARY KEY, revision bigint NOT NULL, enabled boolean NOT NULL, data jsonb NOT NULL);
 CREATE TABLE IF NOT EXISTS resources.category_revisions (id text NOT NULL, revision bigint NOT NULL, data jsonb NOT NULL, PRIMARY KEY(id,revision));
 CREATE TABLE IF NOT EXISTS resources.records (id text PRIMARY KEY, owner_key text NOT NULL, school_id text NOT NULL, state text NOT NULL, active_id text NOT NULL, proposal_id text NOT NULL, data jsonb NOT NULL, query_changed_at timestamptz NOT NULL DEFAULT now());

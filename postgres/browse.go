@@ -129,6 +129,8 @@ func (t *transaction) ResourceCounts(f r.Filter, references map[string][]string)
 	return t.ResourceCountsWithGroup(f, references, nil)
 }
 
+const maxResourceCountGroups = 100
+
 func (t *transaction) ResourceCountsWithGroup(f r.Filter, references map[string][]string, groupField *r.Field) (r.ResourceCounts, error) {
 	projection := "v.data->'Version'->'metadata'->'associations'->>'course_id' AS course_id"
 	base, args := resourceBrowseBase(f, projection)
@@ -149,12 +151,12 @@ func (t *transaction) ResourceCountsWithGroup(f r.Filter, references map[string]
 			"requested AS (SELECT key,value FROM jsonb_each(" + refsParam + "::jsonb)) SELECT jsonb_build_object('total',(SELECT count(*) FROM matched),'courses'," + coursesJSON + ")"
 		return read[r.ResourceCounts](t, query, args...)
 	}
-	var groupsCTE, groupsAgg, ungroupedExpr string
+	var groupsCTE, groupsOrder, ungroupedExpr string
 	switch groupField.Kind {
 	case "integer":
 		groupsCTE = "SELECT ((group_attr->>'number')::bigint)::text AS k, jsonb_build_object('number',(group_attr->>'number')::bigint) AS v, count(*) AS n, (group_attr->>'number')::bigint AS ord " +
 			"FROM matched WHERE group_attr IS NOT NULL AND group_attr ? 'number' AND jsonb_typeof(group_attr->'number')='number' GROUP BY (group_attr->>'number')::bigint"
-		groupsAgg = "COALESCE((SELECT jsonb_agg(jsonb_build_object('key',k,'value',v,'count',n) ORDER BY ord DESC) FROM grouped),'[]'::jsonb)"
+		groupsOrder = "ord DESC"
 		ungroupedExpr = "(SELECT count(*) FROM matched WHERE group_attr IS NULL OR NOT (group_attr ? 'number') OR jsonb_typeof(group_attr->'number')<>'number')"
 	case "choice":
 		optionIDs := make([]string, 0, len(groupField.Options))
@@ -164,19 +166,25 @@ func (t *transaction) ResourceCountsWithGroup(f r.Filter, references map[string]
 		optParam := bind(optionIDs)
 		groupsCTE = "SELECT (group_attr->>'option') AS k, jsonb_build_object('option',group_attr->>'option') AS v, count(*) AS n, array_position(" + optParam + "::text[],group_attr->>'option') AS ord " +
 			"FROM matched WHERE group_attr->>'option' = ANY(" + optParam + "::text[]) GROUP BY (group_attr->>'option')"
-		groupsAgg = "COALESCE((SELECT jsonb_agg(jsonb_build_object('key',k,'value',v,'count',n) ORDER BY ord ASC NULLS LAST, k COLLATE \"C\" ASC) FROM grouped),'[]'::jsonb)"
+		groupsOrder = `ord ASC NULLS LAST, k COLLATE "C" ASC`
 		ungroupedExpr = "(SELECT count(*) FROM matched WHERE (group_attr->>'option' = ANY(" + optParam + "::text[])) IS NOT TRUE)"
 	case "text":
 		groupsCTE = "SELECT (group_attr->>'text') AS k, jsonb_build_object('text',group_attr->>'text') AS v, count(*) AS n " +
 			"FROM matched WHERE COALESCE(group_attr->>'text','')<>'' GROUP BY (group_attr->>'text')"
-		groupsAgg = "COALESCE((SELECT jsonb_agg(jsonb_build_object('key',k,'value',v,'count',n) ORDER BY k COLLATE \"C\" ASC) FROM grouped),'[]'::jsonb)"
+		groupsOrder = `k COLLATE "C" ASC`
 		ungroupedExpr = "(SELECT count(*) FROM matched WHERE COALESCE(group_attr->>'text','')='')"
 	default:
 		return r.ResourceCounts{}, r.ErrInput
 	}
+	capacity := bind(maxResourceCountGroups)
+	lookahead := bind(maxResourceCountGroups + 1)
+	groupsAgg := "COALESCE((SELECT jsonb_agg(jsonb_build_object('key',k,'value',v,'count',n) ORDER BY " + groupsOrder +
+		") FROM (SELECT * FROM grouped ORDER BY " + groupsOrder + " LIMIT " + capacity + ") visible_groups),'[]'::jsonb)"
 	query := "WITH matched AS MATERIALIZED (" + base + "), counts AS (SELECT course_id,count(*) AS n FROM matched GROUP BY course_id), " +
-		"requested AS (SELECT key,value FROM jsonb_each(" + refsParam + "::jsonb)), grouped AS (" + groupsCTE + ") " +
-		"SELECT jsonb_build_object('total',(SELECT count(*) FROM matched),'courses'," + coursesJSON + ",'group_by'," + bind(groupField.Key) + "::text,'groups'," + groupsAgg + ",'ungrouped_count'," + ungroupedExpr + ")"
+		"requested AS (SELECT key,value FROM jsonb_each(" + refsParam + "::jsonb)), grouped AS (SELECT * FROM (" + groupsCTE +
+		") candidates ORDER BY " + groupsOrder + " LIMIT " + lookahead + ") " +
+		"SELECT jsonb_build_object('total',(SELECT count(*) FROM matched),'courses'," + coursesJSON + ",'group_by'," + bind(groupField.Key) +
+		"::text,'groups'," + groupsAgg + ",'groups_truncated',(SELECT count(*)>" + capacity + " FROM grouped),'ungrouped_count'," + ungroupedExpr + ")"
 	return read[r.ResourceCounts](t, query, args...)
 }
 

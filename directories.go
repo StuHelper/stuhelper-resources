@@ -2,6 +2,7 @@ package resources
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"slices"
@@ -238,7 +239,7 @@ func (s *Service) Directories(ctx context.Context, p Principal, school, course, 
 	if !p.Valid() {
 		return out, ErrUnauthenticated
 	}
-	if !validID(school) || !optionalID(course) || !optionalID(parent) || !optionalID(after) || n < 1 || n > 100 {
+	if !validID(school) || !optionalID(course) || !optionalID(parent) || n < 1 || n > 100 {
 		return out, ErrInput
 	}
 	includeDisabled := true
@@ -253,24 +254,35 @@ func (s *Service) Directories(ctx context.Context, p Principal, school, course, 
 	}
 	work, cancel := context.WithTimeout(ctx, s.cfg.OperationTimeout)
 	defer cancel()
-	e := s.repo.Transaction(work, func(tx Transaction) error {
+	scopeParts, _ := json.Marshal([]any{p.Key(), school, course, parent, includeDisabled})
+	scope := "resources.directories.v1:" + string(scopeParts)
+	cursor, e := openListCursor[string](work, s.repo, scope, after)
+	if e != nil {
+		return out, e
+	}
+	if cursor.Page > 0 && !validID(cursor.Position) {
+		return out, ErrInput
+	}
+	after = cursor.Position
+	pageSize := n + 1
+	e = s.repo.Transaction(work, func(tx Transaction) error {
 		if port, ok := tx.(interface {
 			DirectoriesFiltered(string, string, string, int, string, bool) ([]Directory, error)
 		}); ok {
 			var err error
-			out.Items, err = port.DirectoriesFiltered(school, course, parent, n, after, includeDisabled)
+			out.Items, err = port.DirectoriesFiltered(school, course, parent, pageSize, after, includeDisabled)
 			return err
 		}
 		if includeDisabled {
 			var err error
-			out.Items, err = tx.Directories(school, course, parent, n, after)
+			out.Items, err = tx.Directories(school, course, parent, pageSize, after)
 			return err
 		}
 		// Legacy repositories return disabled entries too. Advance by the last
 		// scanned ID while collecting the requested number of visible entries.
 		const batchSize = 100
 		cursor := after
-		for len(out.Items) < n {
+		for len(out.Items) < pageSize {
 			if err := work.Err(); err != nil {
 				return err
 			}
@@ -281,7 +293,7 @@ func (s *Service) Directories(ctx context.Context, p Principal, school, course, 
 			for _, item := range items {
 				if item.Enabled {
 					out.Items = append(out.Items, item)
-					if len(out.Items) == n {
+					if len(out.Items) == pageSize {
 						return nil
 					}
 				}
@@ -297,10 +309,19 @@ func (s *Service) Directories(ctx context.Context, p Principal, school, course, 
 		}
 		return nil
 	})
-	if len(out.Items) == n {
-		out.NextCursor = out.Items[n-1].ID
+	if e != nil {
+		return DirectoryPage{}, e
 	}
-	return out, e
+	if len(out.Items) > n {
+		out.Items = out.Items[:n]
+		if cursor.Page+1 < maxListPages {
+			out.NextCursor, e = sealListCursor(work, s.repo, scope, listCursor[string]{Position: out.Items[n-1].ID, Page: cursor.Page + 1})
+			if e != nil {
+				return DirectoryPage{}, e
+			}
+		}
+	}
+	return out, nil
 }
 
 const maxDirectoryPackageCandidates = 10_000

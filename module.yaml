@@ -45,6 +45,13 @@ specifications:
   - docs/spec/resources.md
   - docs/spec/ui-data.md
 scenario_tests:
+  GUARD-01:
+    - guard_scoped_reads_test.go#TestGuardMixedResourceRoutesRetainProviderAdmission
+  GUARD-02:
+    - guard_contract_test.go#TestGuardReadContract
+  GUARD-03:
+    - guard_pagination_test.go#TestGuardResourceCursorsBoundDepthAndReadScope
+    - guard_group_counts_test.go#TestGuardGroupCountsBoundsReturnedGroups
   RET-12:
     - discovery_retention_test.go#TestDiscoveryRetentionRequiresSupersessionDeliveryAndNoHold
   RES-RET-01:
