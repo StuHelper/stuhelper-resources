@@ -430,6 +430,21 @@ func (s *Service) List(ctx context.Context, p Principal, f Filter, mine, admin b
 			return out, e
 		}
 	}
+	var publicCursor listCursor[string]
+	var cursorScope string
+	public := !mine && !admin
+	if public {
+		if f.Sort == "" {
+			f.Sort = "id"
+		}
+		cursorScope = "resources.list.v1:" + p.Key() + ":" + browseScope(f)
+		var err error
+		publicCursor, err = openListCursor[string](ctx, s.repo, cursorScope, f.After)
+		if err != nil {
+			return out, err
+		}
+		f.After = publicCursor.Position
+	}
 	if e := prepareBrowse(&f); e != nil {
 		return out, e
 	}
@@ -486,10 +501,16 @@ func (s *Service) List(ctx context.Context, p Principal, f Filter, mine, admin b
 		}
 		out.Items = items
 	}
-	if more {
+	if more && (!public || publicCursor.Page+1 < maxListPages) {
 		out.NextCursor, e = encodeBrowseCursor(f, records[len(records)-1])
 		if e != nil {
 			return Page{}, e
+		}
+		if public {
+			out.NextCursor, e = sealListCursor(ctx, s.repo, cursorScope, listCursor[string]{Position: out.NextCursor, Page: publicCursor.Page + 1})
+			if e != nil {
+				return Page{}, e
+			}
 		}
 	}
 	return out, nil

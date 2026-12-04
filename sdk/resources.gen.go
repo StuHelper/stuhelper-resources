@@ -1216,11 +1216,16 @@ type ResourceUnavailableConditions string
 
 // ResourceCounts defines model for ResourceCounts.
 type ResourceCounts struct {
-	Courses        []CourseResourceCount `json:"courses"`
-	GroupBy        *string               `json:"group_by,omitempty"`
-	Groups         *[]ResourceGroupCount `json:"groups,omitempty"`
-	Total          int                   `json:"total"`
-	UngroupedCount *int                  `json:"ungrouped_count,omitempty"`
+	Courses []CourseResourceCount `json:"courses"`
+	GroupBy *string               `json:"group_by,omitempty"`
+
+	// Groups First 100 groups in the category's configured order. This limit does not change total or course counts.
+	Groups *[]ResourceGroupCount `json:"groups,omitempty"`
+
+	// GroupsTruncated True when more groups matched than this response returns.
+	GroupsTruncated *bool `json:"groups_truncated,omitempty"`
+	Total           int   `json:"total"`
+	UngroupedCount  *int  `json:"ungrouped_count,omitempty"`
 }
 
 // ResourceGroupCount defines model for ResourceGroupCount.
@@ -1306,20 +1311,22 @@ type ViolationCategory string
 
 // ListResourcesParams defines parameters for ListResources.
 type ListResourcesParams struct {
-	SchoolId    *string                    `form:"school_id,omitempty" json:"school_id,omitempty"`
-	CourseId    *string                    `form:"course_id,omitempty" json:"course_id,omitempty"`
-	CategoryId  *string                    `form:"category_id,omitempty" json:"category_id,omitempty"`
-	DirectoryId *string                    `form:"directory_id,omitempty" json:"directory_id,omitempty"`
-	Query       *string                    `form:"query,omitempty" json:"query,omitempty"`
-	Attributes  *string                    `form:"attributes,omitempty" json:"attributes,omitempty"`
-	After       *string                    `form:"after,omitempty" json:"after,omitempty"`
-	Limit       *string                    `form:"limit,omitempty" json:"limit,omitempty"`
-	Sort        *ListResourcesParamsSort   `form:"sort,omitempty" json:"sort,omitempty"`
-	FileType    *string                    `form:"file_type,omitempty" json:"file_type,omitempty"`
-	TeacherId   *string                    `form:"teacher_id,omitempty" json:"teacher_id,omitempty"`
-	TermId      *string                    `form:"term_id,omitempty" json:"term_id,omitempty"`
-	Tag         *string                    `form:"tag,omitempty" json:"tag,omitempty"`
-	Access      *ListResourcesParamsAccess `form:"access,omitempty" json:"access,omitempty"`
+	SchoolId    *string `form:"school_id,omitempty" json:"school_id,omitempty"`
+	CourseId    *string `form:"course_id,omitempty" json:"course_id,omitempty"`
+	CategoryId  *string `form:"category_id,omitempty" json:"category_id,omitempty"`
+	DirectoryId *string `form:"directory_id,omitempty" json:"directory_id,omitempty"`
+	Query       *string `form:"query,omitempty" json:"query,omitempty"`
+	Attributes  *string `form:"attributes,omitempty" json:"attributes,omitempty"`
+
+	// After Continue with the opaque cursor for the same account and filters. Each page holds at most 100 items. The server omits the next cursor after page 100. Invalid cursors return 400.
+	After     *string                    `form:"after,omitempty" json:"after,omitempty"`
+	Limit     *string                    `form:"limit,omitempty" json:"limit,omitempty"`
+	Sort      *ListResourcesParamsSort   `form:"sort,omitempty" json:"sort,omitempty"`
+	FileType  *string                    `form:"file_type,omitempty" json:"file_type,omitempty"`
+	TeacherId *string                    `form:"teacher_id,omitempty" json:"teacher_id,omitempty"`
+	TermId    *string                    `form:"term_id,omitempty" json:"term_id,omitempty"`
+	Tag       *string                    `form:"tag,omitempty" json:"tag,omitempty"`
+	Access    *ListResourcesParamsAccess `form:"access,omitempty" json:"access,omitempty"`
 }
 
 // ListResourcesParamsSort defines parameters for ListResources.
@@ -1380,8 +1387,10 @@ type ListDirectoriesParams struct {
 	SchoolId *string `form:"school_id,omitempty" json:"school_id,omitempty"`
 	CourseId *string `form:"course_id,omitempty" json:"course_id,omitempty"`
 	ParentId *string `form:"parent_id,omitempty" json:"parent_id,omitempty"`
-	After    *string `form:"after,omitempty" json:"after,omitempty"`
-	Limit    *string `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// After Continue with the opaque cursor for the same account and directory filters. Each page holds at most 100 items. The server omits the next cursor after page 100. Invalid cursors return 400.
+	After *string `form:"after,omitempty" json:"after,omitempty"`
+	Limit *string `form:"limit,omitempty" json:"limit,omitempty"`
 
 	// Tree When true (requires course_id and empty parent_id/after), returns the full course directory tree up to 500 nodes.
 	Tree *bool `form:"tree,omitempty" json:"tree,omitempty"`
@@ -1796,7 +1805,7 @@ type ClientInterface interface {
 
 	// ListDirectories ListDirectories
 	//
-	// Requires current content admission in the served school: valid campus eligibility or verified teacher status. Missing admission returns 403; unavailable required facts return 503. No preview, content, counts or statistics are returned on rejection.
+	// Current scoped directory managers may read directories in their school. Ordinary readers need current content admission in that school. Missing admission returns 403 and dependency failures return 503.
 	//
 	// Corresponds with GET /api/v1/resources/directories (the `ListDirectories` operationId).
 	ListDirectories(ctx context.Context, params *ListDirectoriesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1864,7 +1873,7 @@ type ClientInterface interface {
 
 	// DownloadResource DownloadResource
 	//
-	// Checks current content admission, configured eligibility, entitlements and resource state before returning any file bytes. Missing conditions return 403; unknown dependencies return 503. Same policy as preview.
+	// Checks current resource state and download permission before returning file bytes. A scoped manager may deliver files for the school they manage. Ordinary readers need current content admission, eligibility and any required entitlement. Same policy as preview.
 	//
 	// Corresponds with GET /api/v1/resources/items/{id}/download (the `DownloadResource` operationId).
 	DownloadResource(ctx context.Context, id string, params *DownloadResourceParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1922,7 +1931,7 @@ type ClientInterface interface {
 
 	// PreviewResource PreviewResource
 	//
-	// Authenticated inline file bytes, with the exact same current content, eligibility, entitlement and resource-state checks as download. No partial preview or conversion bypass. Errors return no file bytes.
+	// Authenticated inline file bytes with the same school scope, resource state and delivery checks as download. Errors return no file bytes.
 	//
 	// Corresponds with GET /api/v1/resources/items/{id}/preview (the `PreviewResource` operationId).
 	PreviewResource(ctx context.Context, id string, params *PreviewResourceParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2044,10 +2053,14 @@ type ClientInterface interface {
 
 	// GetPackage GetPackage
 	//
+	// Reads a package owned by the signed-in requester. Each selection is checked again against its current resource school, state and delivery rights.
+	//
 	// Corresponds with GET /api/v1/resources/packages/{id} (the `GetPackage` operationId).
 	GetPackage(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// DownloadPackagePart DownloadPackagePart
+	//
+	// Reads a part of a package owned by the signed-in requester. Rechecks the selected resources' current state, school and delivery rights before streaming.
 	//
 	// Corresponds with GET /api/v1/resources/packages/{id}/parts/{part} (the `DownloadPackagePart` operationId).
 	DownloadPackagePart(ctx context.Context, id string, part string, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2298,7 +2311,7 @@ func (c *Client) PutCoverage(ctx context.Context, id string, params *PutCoverage
 
 // ListDirectories ListDirectories
 //
-// Requires current content admission in the served school: valid campus eligibility or verified teacher status. Missing admission returns 403; unavailable required facts return 503. No preview, content, counts or statistics are returned on rejection.
+// Current scoped directory managers may read directories in their school. Ordinary readers need current content admission in that school. Missing admission returns 403 and dependency failures return 503.
 //
 // Corresponds with GET /api/v1/resources/directories (the `ListDirectories` operationId).
 func (c *Client) ListDirectories(ctx context.Context, params *ListDirectoriesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -2466,7 +2479,7 @@ func (c *Client) ApplyDecision(ctx context.Context, id string, params *ApplyDeci
 
 // DownloadResource DownloadResource
 //
-// Checks current content admission, configured eligibility, entitlements and resource state before returning any file bytes. Missing conditions return 403; unknown dependencies return 503. Same policy as preview.
+// Checks current resource state and download permission before returning file bytes. A scoped manager may deliver files for the school they manage. Ordinary readers need current content admission, eligibility and any required entitlement. Same policy as preview.
 //
 // Corresponds with GET /api/v1/resources/items/{id}/download (the `DownloadResource` operationId).
 func (c *Client) DownloadResource(ctx context.Context, id string, params *DownloadResourceParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -2604,7 +2617,7 @@ func (c *Client) PutGrant(ctx context.Context, id string, grant string, params *
 
 // PreviewResource PreviewResource
 //
-// Authenticated inline file bytes, with the exact same current content, eligibility, entitlement and resource-state checks as download. No partial preview or conversion bypass. Errors return no file bytes.
+// Authenticated inline file bytes with the same school scope, resource state and delivery checks as download. Errors return no file bytes.
 //
 // Corresponds with GET /api/v1/resources/items/{id}/preview (the `PreviewResource` operationId).
 func (c *Client) PreviewResource(ctx context.Context, id string, params *PreviewResourceParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -2906,6 +2919,8 @@ func (c *Client) CreatePackage(ctx context.Context, params *CreatePackageParams,
 
 // GetPackage GetPackage
 //
+// Reads a package owned by the signed-in requester. Each selection is checked again against its current resource school, state and delivery rights.
+//
 // Corresponds with GET /api/v1/resources/packages/{id} (the `GetPackage` operationId).
 func (c *Client) GetPackage(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetPackageRequest(c.Server, id)
@@ -2920,6 +2935,8 @@ func (c *Client) GetPackage(ctx context.Context, id string, reqEditors ...Reques
 }
 
 // DownloadPackagePart DownloadPackagePart
+//
+// Reads a part of a package owned by the signed-in requester. Rechecks the selected resources' current state, school and delivery rights before streaming.
 //
 // Corresponds with GET /api/v1/resources/packages/{id}/parts/{part} (the `DownloadPackagePart` operationId).
 func (c *Client) DownloadPackagePart(ctx context.Context, id string, part string, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -6303,7 +6320,7 @@ type ClientWithResponsesInterface interface {
 
 	// ListDirectoriesWithResponse ListDirectories
 	//
-	// Requires current content admission in the served school: valid campus eligibility or verified teacher status. Missing admission returns 403; unavailable required facts return 503. No preview, content, counts or statistics are returned on rejection.
+	// Current scoped directory managers may read directories in their school. Ordinary readers need current content admission in that school. Missing admission returns 403 and dependency failures return 503.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -6379,7 +6396,7 @@ type ClientWithResponsesInterface interface {
 
 	// DownloadResourceWithResponse DownloadResource
 	//
-	// Checks current content admission, configured eligibility, entitlements and resource state before returning any file bytes. Missing conditions return 403; unknown dependencies return 503. Same policy as preview.
+	// Checks current resource state and download permission before returning file bytes. A scoped manager may deliver files for the school they manage. Ordinary readers need current content admission, eligibility and any required entitlement. Same policy as preview.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -6441,7 +6458,7 @@ type ClientWithResponsesInterface interface {
 
 	// PreviewResourceWithResponse PreviewResource
 	//
-	// Authenticated inline file bytes, with the exact same current content, eligibility, entitlement and resource-state checks as download. No partial preview or conversion bypass. Errors return no file bytes.
+	// Authenticated inline file bytes with the same school scope, resource state and delivery checks as download. Errors return no file bytes.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -6575,12 +6592,16 @@ type ClientWithResponsesInterface interface {
 
 	// GetPackageWithResponse GetPackage
 	//
+	// Reads a package owned by the signed-in requester. Each selection is checked again against its current resource school, state and delivery rights.
+	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /api/v1/resources/packages/{id} (the `GetPackage` operationId).
 	GetPackageWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetPackageResponse, error)
 
 	// DownloadPackagePartWithResponse DownloadPackagePart
+	//
+	// Reads a part of a package owned by the signed-in requester. Rechecks the selected resources' current state, school and delivery rights before streaming.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -10549,7 +10570,7 @@ func (c *ClientWithResponses) PutCoverageWithResponse(ctx context.Context, id st
 
 // ListDirectoriesWithResponse ListDirectories
 //
-// Requires current content admission in the served school: valid campus eligibility or verified teacher status. Missing admission returns 403; unavailable required facts return 503. No preview, content, counts or statistics are returned on rejection.
+// Current scoped directory managers may read directories in their school. Ordinary readers need current content admission in that school. Missing admission returns 403 and dependency failures return 503.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -10685,7 +10706,7 @@ func (c *ClientWithResponses) ApplyDecisionWithResponse(ctx context.Context, id 
 
 // DownloadResourceWithResponse DownloadResource
 //
-// Checks current content admission, configured eligibility, entitlements and resource state before returning any file bytes. Missing conditions return 403; unknown dependencies return 503. Same policy as preview.
+// Checks current resource state and download permission before returning file bytes. A scoped manager may deliver files for the school they manage. Ordinary readers need current content admission, eligibility and any required entitlement. Same policy as preview.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -10795,7 +10816,7 @@ func (c *ClientWithResponses) PutGrantWithResponse(ctx context.Context, id strin
 
 // PreviewResourceWithResponse PreviewResource
 //
-// Authenticated inline file bytes, with the exact same current content, eligibility, entitlement and resource-state checks as download. No partial preview or conversion bypass. Errors return no file bytes.
+// Authenticated inline file bytes with the same school scope, resource state and delivery checks as download. Errors return no file bytes.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -11037,6 +11058,8 @@ func (c *ClientWithResponses) CreatePackageWithResponse(ctx context.Context, par
 
 // GetPackageWithResponse GetPackage
 //
+// Reads a package owned by the signed-in requester. Each selection is checked again against its current resource school, state and delivery rights.
+//
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with GET /api/v1/resources/packages/{id} (the `GetPackage` operationId).
@@ -11049,6 +11072,8 @@ func (c *ClientWithResponses) GetPackageWithResponse(ctx context.Context, id str
 }
 
 // DownloadPackagePartWithResponse DownloadPackagePart
+//
+// Reads a part of a package owned by the signed-in requester. Rechecks the selected resources' current state, school and delivery rights before streaming.
 //
 // Returns a wrapper object for the known response body format(s).
 //

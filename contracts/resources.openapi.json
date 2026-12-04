@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "StuHelper Resources API",
-    "version": "0.7.0",
+    "version": "0.8.0",
     "description": "Configurable resource taxonomy, reviewed publications, access grants and authorized packages. No provider identities or credentials. Send X-StuHelper-Resource-Files: 1 to include version attachments and the attachment limit in resource responses. Other clients receive the original first-file projection."
   },
   "paths": {
@@ -390,6 +390,7 @@
           {
             "name": "after",
             "in": "query",
+            "description": "Continue with the opaque cursor for the same account and filters. Each page holds at most 100 items. The server omits the next cursor after page 100. Invalid cursors return 400.",
             "schema": {
               "type": "string",
               "maxLength": 2000
@@ -554,7 +555,8 @@
             "bearerAuth": []
           }
         ],
-        "description": "Requires current content admission in the served school: valid campus eligibility or verified teacher status. Missing admission returns 403; unavailable required facts return 503. No preview, content, counts or statistics are returned on rejection."
+        "description": "Requires current content admission in the served school: valid campus eligibility or verified teacher status. Missing admission returns 403; unavailable required facts return 503. No preview, content, counts or statistics are returned on rejection.",
+        "x-stuhelper-guard-category": "resource.meta"
       },
       "post": {
         "operationId": "CreateDraft",
@@ -884,6 +886,8 @@
     "/api/v1/resources/items/{id}": {
       "get": {
         "operationId": "GetResource",
+        "x-stuhelper-guard-admission": "session",
+        "x-stuhelper-guard-object": "id",
         "summary": "GetResource",
         "parameters": [
           {
@@ -978,7 +982,8 @@
             }
           }
         },
-        "description": "Requires content admission for ordinary published metadata. The owner and currently authorized scoped managers may read their own records without content admission. File access always uses the separate current download policy."
+        "description": "Requires content admission for ordinary published metadata. The owner and currently authorized scoped managers may read their own records without content admission. File access always uses the separate current download policy.",
+        "x-stuhelper-guard-category": "resource.meta"
       },
       "put": {
         "operationId": "UpdateDraft",
@@ -2183,7 +2188,9 @@
     "/api/v1/resources/directories": {
       "get": {
         "operationId": "ListDirectories",
+        "x-stuhelper-guard-admission": "session",
         "summary": "ListDirectories",
+        "description": "Current scoped directory managers may read directories in their school. Ordinary readers need current content admission in that school. Missing admission returns 403 and dependency failures return 503.",
         "parameters": [
           {
             "name": "school_id",
@@ -2212,6 +2219,7 @@
           {
             "name": "after",
             "in": "query",
+            "description": "Continue with the opaque cursor for the same account and directory filters. Each page holds at most 100 items. The server omits the next cursor after page 100. Invalid cursors return 400.",
             "schema": {
               "type": "string",
               "maxLength": 2000
@@ -2322,7 +2330,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "Requires current content admission in the served school: valid campus eligibility or verified teacher status. Missing admission returns 403; unavailable required facts return 503. No preview, content, counts or statistics are returned on rejection."
+        "x-stuhelper-guard-category": "resource.meta"
       }
     },
     "/api/v1/resources/directories/{id}": {
@@ -2555,7 +2563,9 @@
     "/api/v1/resources/packages/{id}": {
       "get": {
         "operationId": "GetPackage",
+        "x-stuhelper-guard-admission": "session",
         "summary": "GetPackage",
+        "description": "Reads a package owned by the signed-in requester. Each selection is checked again against its current resource school, state and delivery rights.",
         "parameters": [
           {
             "name": "id",
@@ -2648,13 +2658,16 @@
               }
             }
           }
-        }
+        },
+        "x-stuhelper-guard-category": "resource.meta"
       }
     },
     "/api/v1/resources/items/{id}/download": {
       "get": {
         "operationId": "DownloadResource",
+        "x-stuhelper-guard-admission": "session",
         "summary": "DownloadResource",
+        "description": "Checks current resource state and download permission before returning file bytes. A scoped manager may deliver files for the school they manage. Ordinary readers need current content admission, eligibility and any required entitlement. Same policy as preview.",
         "parameters": [
           {
             "name": "id",
@@ -2893,13 +2906,15 @@
             }
           }
         },
-        "description": "Checks current content admission, configured eligibility, entitlements and resource state before returning any file bytes. Missing conditions return 403; unknown dependencies return 503. Same policy as preview."
+        "x-stuhelper-guard-category": "resource.download"
       }
     },
     "/api/v1/resources/packages/{id}/parts/{part}": {
       "get": {
         "operationId": "DownloadPackagePart",
+        "x-stuhelper-guard-admission": "session",
         "summary": "DownloadPackagePart",
+        "description": "Reads a part of a package owned by the signed-in requester. Rechecks the selected resources' current state, school and delivery rights before streaming.",
         "parameters": [
           {
             "name": "id",
@@ -3008,7 +3023,8 @@
               }
             }
           }
-        }
+        },
+        "x-stuhelper-guard-category": "resource.download"
       }
     },
     "/api/v1/resources/items/{id}/retry": {
@@ -3889,6 +3905,8 @@
     "/api/v1/resources/review/{version}/file": {
       "get": {
         "operationId": "DownloadReviewFile",
+        "x-stuhelper-guard-category": "resource.download",
+        "x-stuhelper-guard-admission": "session",
         "summary": "Download or preview the exact authorized current review file",
         "parameters": [
           {
@@ -4137,7 +4155,9 @@
     "/api/v1/resources/items/{id}/preview": {
       "get": {
         "operationId": "PreviewResource",
+        "x-stuhelper-guard-admission": "session",
         "summary": "PreviewResource",
+        "description": "Authenticated inline file bytes with the same school scope, resource state and delivery checks as download. Errors return no file bytes.",
         "parameters": [
           {
             "name": "id",
@@ -4400,7 +4420,7 @@
             }
           }
         },
-        "description": "Authenticated inline file bytes, with the exact same current content, eligibility, entitlement and resource-state checks as download. No partial preview or conversion bypass. Errors return no file bytes."
+        "x-stuhelper-guard-category": "resource.download"
       }
     },
     "/api/v1/resources/coverage/{id}": {
@@ -4826,7 +4846,8 @@
             "bearerAuth": []
           }
         ],
-        "description": "Current-visible published resource counts using the same predicates as ListResources, before pagination. Counts describe discoverable metadata, independently of download entitlement. Each requested course must belong to the authorized school. No cross-request cache."
+        "description": "Current-visible published resource counts using the same predicates as ListResources, before pagination. Counts describe discoverable metadata, independently of download entitlement. Each requested course must belong to the authorized school. No cross-request cache.",
+        "x-stuhelper-guard-category": "resource.meta"
       }
     },
     "/api/v1/resources/me/summary": {
@@ -5156,7 +5177,8 @@
             "bearerAuth": []
           }
         ],
-        "description": "Checks published resources in the target course (including merged course aliases) matching the SHA-256 file digest. Requires both discover and upload permissions in the school."
+        "description": "Checks published resources in the target course (including merged course aliases) matching the SHA-256 file digest. Requires both discover and upload permissions in the school.",
+        "x-stuhelper-guard-category": "resource.meta"
       }
     },
     "/api/v1/resources/me/entitlements": {
@@ -6944,7 +6966,12 @@
             "items": {
               "$ref": "#/components/schemas/ResourceGroupCount"
             },
-            "maxItems": 1000
+            "maxItems": 100,
+            "description": "First 100 groups in the category's configured order. This limit does not change total or course counts."
+          },
+          "groups_truncated": {
+            "type": "boolean",
+            "description": "True when more groups matched than this response returns."
           },
           "ungrouped_count": {
             "type": "integer",

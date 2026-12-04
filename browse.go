@@ -22,11 +22,12 @@ type ResourceGroupCount struct {
 	Count int64  `json:"count"`
 }
 type ResourceCounts struct {
-	Total          int64                 `json:"total"`
-	Courses        []CourseResourceCount `json:"courses"`
-	GroupBy        string                `json:"group_by,omitempty"`
-	Groups         []ResourceGroupCount  `json:"groups,omitempty"`
-	UngroupedCount int64                 `json:"ungrouped_count,omitempty"`
+	Total           int64                 `json:"total"`
+	Courses         []CourseResourceCount `json:"courses"`
+	GroupBy         string                `json:"group_by,omitempty"`
+	Groups          []ResourceGroupCount  `json:"groups,omitempty"`
+	GroupsTruncated bool                  `json:"groups_truncated,omitempty"`
+	UngroupedCount  int64                 `json:"ungrouped_count,omitempty"`
 }
 type OwnResourceSummary struct {
 	ResourceCount  int64 `json:"resource_count"`
