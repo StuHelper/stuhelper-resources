@@ -45,6 +45,8 @@ specifications:
   - docs/spec/resources.md
   - docs/spec/ui-data.md
 scenario_tests:
+  GUARD-01:
+    - guard_scoped_reads_test.go#TestGuardMixedResourceRoutesRetainProviderAdmission
   GUARD-02:
     - guard_contract_test.go#TestGuardReadContract
   GUARD-03:

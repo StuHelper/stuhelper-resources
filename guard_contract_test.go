@@ -44,7 +44,11 @@ func TestGuardReadContract(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantAdmission := ""
-			if path == "/api/v1/resources/review/{version}/file" {
+			switch path {
+			case "/api/v1/resources/items/{id}", "/api/v1/resources/directories",
+				"/api/v1/resources/packages/{id}", "/api/v1/resources/packages/{id}/parts/{part}",
+				"/api/v1/resources/items/{id}/download", "/api/v1/resources/items/{id}/preview",
+				"/api/v1/resources/review/{version}/file":
 				wantAdmission = "session"
 			}
 			if read.Admission != wantAdmission {

@@ -269,7 +269,7 @@ export interface paths {
         };
         /**
          * ListDirectories
-         * @description Requires current content admission in the served school: valid campus eligibility or verified teacher status. Missing admission returns 403; unavailable required facts return 503. No preview, content, counts or statistics are returned on rejection.
+         * @description Current scoped directory managers may read directories in their school. Ordinary readers need current content admission in that school. Missing admission returns 403 and dependency failures return 503.
          */
         get: operations["ListDirectories"];
         put?: never;
@@ -321,7 +321,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GetPackage */
+        /**
+         * GetPackage
+         * @description Reads a package owned by the signed-in requester. Each selection is checked again against its current resource school, state and delivery rights.
+         */
         get: operations["GetPackage"];
         put?: never;
         post?: never;
@@ -340,7 +343,7 @@ export interface paths {
         };
         /**
          * DownloadResource
-         * @description Checks current content admission, configured eligibility, entitlements and resource state before returning any file bytes. Missing conditions return 403; unknown dependencies return 503. Same policy as preview.
+         * @description Checks current resource state and download permission before returning file bytes. A scoped manager may deliver files for the school they manage. Ordinary readers need current content admission, eligibility and any required entitlement. Same policy as preview.
          */
         get: operations["DownloadResource"];
         put?: never;
@@ -358,7 +361,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** DownloadPackagePart */
+        /**
+         * DownloadPackagePart
+         * @description Reads a part of a package owned by the signed-in requester. Rechecks the selected resources' current state, school and delivery rights before streaming.
+         */
         get: operations["DownloadPackagePart"];
         put?: never;
         post?: never;
@@ -536,7 +542,7 @@ export interface paths {
         };
         /**
          * PreviewResource
-         * @description Authenticated inline file bytes, with the exact same current content, eligibility, entitlement and resource-state checks as download. No partial preview or conversion bypass. Errors return no file bytes.
+         * @description Authenticated inline file bytes with the same school scope, resource state and delivery checks as download. Errors return no file bytes.
          */
         get: operations["PreviewResource"];
         put?: never;
