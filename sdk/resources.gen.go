@@ -1008,8 +1008,14 @@ type Grant struct {
 	Revision  int64      `json:"revision"`
 	Revoked   bool       `json:"revoked"`
 
-	// SubjectKey Stable issuer/subject key, visible only to grant administrators.
+	// SubjectKey Opaque account reference for grant updates, provided only to grant administrators.
 	SubjectKey string `json:"subject_key"`
+
+	// SubjectLabel Current display name for the granted user, when known.
+	SubjectLabel *string `json:"subject_label,omitempty"`
+
+	// SubjectShortId Public short identifier for the granted user, when known.
+	SubjectShortId *string `json:"subject_short_id,omitempty"`
 }
 
 // GrantPage defines model for GrantPage.
@@ -1265,6 +1271,38 @@ type Terms struct {
 // TermsDocumentId Document identifier for a managed original-upload license.
 type TermsDocumentId string
 
+// UploadPolicy defines model for UploadPolicy.
+type UploadPolicy struct {
+	AllowedTypes      []string `json:"allowed_types"`
+	MaxFileSize       int64    `json:"max_file_size"`
+	MaxPackageBytes   int64    `json:"max_package_bytes"`
+	MaxPackageFiles   int      `json:"max_package_files"`
+	MaxPackageParts   int      `json:"max_package_parts"`
+	PackageTtlSeconds int      `json:"package_ttl_seconds"`
+	Revision          int64    `json:"revision"`
+}
+
+// UploadPolicyLimits defines model for UploadPolicyLimits.
+type UploadPolicyLimits struct {
+	AllowedTypes    []string `json:"allowed_types"`
+	MaxFileSize     int64    `json:"max_file_size"`
+	MaxPackageBytes int64    `json:"max_package_bytes"`
+	MaxPackageFiles int      `json:"max_package_files"`
+	MaxPackageParts int      `json:"max_package_parts"`
+}
+
+// UploadPolicyView defines model for UploadPolicyView.
+type UploadPolicyView struct {
+	AllowedTypes      []string           `json:"allowed_types"`
+	Limits            UploadPolicyLimits `json:"limits"`
+	MaxFileSize       int64              `json:"max_file_size"`
+	MaxPackageBytes   int64              `json:"max_package_bytes"`
+	MaxPackageFiles   int                `json:"max_package_files"`
+	MaxPackageParts   int                `json:"max_package_parts"`
+	PackageTtlSeconds int                `json:"package_ttl_seconds"`
+	Revision          int64              `json:"revision"`
+}
+
 // UploadProfile defines model for UploadProfile.
 type UploadProfile struct {
 	Access   UploadProfileAccess `json:"access"`
@@ -1335,6 +1373,11 @@ type ListResourcesParamsAccess string
 
 // CreateDraftParams defines parameters for CreateDraft.
 type CreateDraftParams struct {
+	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
+// SetUploadPolicyParams defines parameters for SetUploadPolicy.
+type SetUploadPolicyParams struct {
 	IdempotencyKey string `json:"Idempotency-Key"`
 }
 
@@ -1600,6 +1643,9 @@ type DownloadReviewFileParamsPreview string
 // CreateDraftJSONRequestBody defines body for CreateDraft for application/json ContentType.
 type CreateDraftJSONRequestBody = DraftWrite
 
+// SetUploadPolicyJSONRequestBody defines body for SetUploadPolicy for application/json ContentType.
+type SetUploadPolicyJSONRequestBody = UploadPolicy
+
 // PutCategoryJSONRequestBody defines body for PutCategory for application/json ContentType.
 type PutCategoryJSONRequestBody = CategoryWrite
 
@@ -1740,9 +1786,32 @@ type ClientInterface interface {
 	// Corresponds with POST /api/v1/resources (the `CreateDraft` operationId).
 	CreateDraft(ctx context.Context, params *CreateDraftParams, body CreateDraftJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetUploadPolicy Read the active global upload and download-package policy
+	//
+	// Corresponds with GET /api/v1/resources/admin/policy (the `GetUploadPolicy` operationId).
+	GetUploadPolicy(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetUploadPolicyWithBody Update the global upload and download-package policy
+	//
+	// Validates the current revision and deployment limits before committing the new revision and an automatic audit record. New operations use the new policy immediately.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /api/v1/resources/admin/policy (the `SetUploadPolicy` operationId).
+	SetUploadPolicyWithBody(ctx context.Context, params *SetUploadPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetUploadPolicy Update the global upload and download-package policy
+	//
+	// Validates the current revision and deployment limits before committing the new revision and an automatic audit record. New operations use the new policy immediately.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /api/v1/resources/admin/policy (the `SetUploadPolicy` operationId).
+	SetUploadPolicy(ctx context.Context, params *SetUploadPolicyParams, body SetUploadPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetCapabilities GetCapabilities
 	//
-	// Returns the current original-upload license reference. With a managed legal source, the URL is pinned to the same version as the digest. An unavailable current license returns 503.
+	// Returns the active upload and download-package limits and original-upload license. With a managed legal source, the URL is pinned to the same version as the digest. An unavailable policy or license returns 503.
 	//
 	// Corresponds with GET /api/v1/resources/capabilities (the `GetCapabilities` operationId).
 	GetCapabilities(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2164,9 +2233,62 @@ func (c *Client) CreateDraft(ctx context.Context, params *CreateDraftParams, bod
 	return c.Client.Do(req)
 }
 
+// GetUploadPolicy Read the active global upload and download-package policy
+//
+// Corresponds with GET /api/v1/resources/admin/policy (the `GetUploadPolicy` operationId).
+func (c *Client) GetUploadPolicy(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetUploadPolicyRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetUploadPolicyWithBody Update the global upload and download-package policy
+//
+// Validates the current revision and deployment limits before committing the new revision and an automatic audit record. New operations use the new policy immediately.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /api/v1/resources/admin/policy (the `SetUploadPolicy` operationId).
+func (c *Client) SetUploadPolicyWithBody(ctx context.Context, params *SetUploadPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetUploadPolicyRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetUploadPolicy Update the global upload and download-package policy
+//
+// Validates the current revision and deployment limits before committing the new revision and an automatic audit record. New operations use the new policy immediately.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /api/v1/resources/admin/policy (the `SetUploadPolicy` operationId).
+func (c *Client) SetUploadPolicy(ctx context.Context, params *SetUploadPolicyParams, body SetUploadPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetUploadPolicyRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetCapabilities GetCapabilities
 //
-// Returns the current original-upload license reference. With a managed legal source, the URL is pinned to the same version as the digest. An unavailable current license returns 503.
+// Returns the active upload and download-package limits and original-upload license. With a managed legal source, the URL is pinned to the same version as the digest. An unavailable policy or license returns 503.
 //
 // Corresponds with GET /api/v1/resources/capabilities (the `GetCapabilities` operationId).
 func (c *Client) GetCapabilities(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -3317,6 +3439,86 @@ func NewCreateDraftRequestWithBody(server string, params *CreateDraftParams, con
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Idempotency-Key", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewGetUploadPolicyRequest constructs an http.Request for the GetUploadPolicy method
+func NewGetUploadPolicyRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/resources/admin/policy")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetUploadPolicyRequest calls the generic SetUploadPolicy builder with application/json body
+func NewSetUploadPolicyRequest(server string, params *SetUploadPolicyParams, body SetUploadPolicyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetUploadPolicyRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewSetUploadPolicyRequestWithBody constructs an http.Request for the SetUploadPolicy method, with any body, and a specified content type
+func NewSetUploadPolicyRequestWithBody(server string, params *SetUploadPolicyParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/resources/admin/policy")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
@@ -6261,9 +6463,34 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /api/v1/resources (the `CreateDraft` operationId).
 	CreateDraftWithResponse(ctx context.Context, params *CreateDraftParams, body CreateDraftJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateDraftResponse, error)
 
+	// GetUploadPolicyWithResponse Read the active global upload and download-package policy
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/v1/resources/admin/policy (the `GetUploadPolicy` operationId).
+	GetUploadPolicyWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetUploadPolicyResponse, error)
+
+	// SetUploadPolicyWithBodyWithResponse Update the global upload and download-package policy
+	//
+	// Validates the current revision and deployment limits before committing the new revision and an automatic audit record. New operations use the new policy immediately.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /api/v1/resources/admin/policy (the `SetUploadPolicy` operationId).
+	SetUploadPolicyWithBodyWithResponse(ctx context.Context, params *SetUploadPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetUploadPolicyResponse, error)
+
+	// SetUploadPolicyWithResponse Update the global upload and download-package policy
+	//
+	// Validates the current revision and deployment limits before committing the new revision and an automatic audit record. New operations use the new policy immediately.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /api/v1/resources/admin/policy (the `SetUploadPolicy` operationId).
+	SetUploadPolicyWithResponse(ctx context.Context, params *SetUploadPolicyParams, body SetUploadPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*SetUploadPolicyResponse, error)
+
 	// GetCapabilitiesWithResponse GetCapabilities
 	//
-	// Returns the current original-upload license reference. With a managed legal source, the URL is pinned to the same version as the digest. An unavailable current license returns 503.
+	// Returns the active upload and download-package limits and original-upload license. With a managed legal source, the URL is pinned to the same version as the digest. An unavailable policy or license returns 503.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -6856,6 +7083,151 @@ func (r CreateDraftResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r CreateDraftResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetUploadPolicyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *UploadPolicyView
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Problem
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Problem
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetUploadPolicyResponse) GetJSON200() *UploadPolicyView {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetUploadPolicyResponse) GetJSON401() *Problem {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetUploadPolicyResponse) GetJSON403() *Problem {
+	return r.JSON403
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetUploadPolicyResponse) GetJSON503() *Problem {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r GetUploadPolicyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetUploadPolicyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetUploadPolicyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetUploadPolicyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetUploadPolicyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *UploadPolicy
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Problem
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Problem
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Problem
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Problem
+	// JSON413 the response for an HTTP 413 `application/json` response
+	JSON413 *Problem
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetUploadPolicyResponse) GetJSON200() *UploadPolicy {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SetUploadPolicyResponse) GetJSON400() *Problem {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r SetUploadPolicyResponse) GetJSON401() *Problem {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r SetUploadPolicyResponse) GetJSON403() *Problem {
+	return r.JSON403
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r SetUploadPolicyResponse) GetJSON409() *Problem {
+	return r.JSON409
+}
+
+// GetJSON413 returns the response for an HTTP 413 `application/json` response
+func (r SetUploadPolicyResponse) GetJSON413() *Problem {
+	return r.JSON413
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r SetUploadPolicyResponse) GetJSON503() *Problem {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r SetUploadPolicyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetUploadPolicyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetUploadPolicyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetUploadPolicyResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -10465,9 +10837,52 @@ func (c *ClientWithResponses) CreateDraftWithResponse(ctx context.Context, param
 	return ParseCreateDraftResponse(rsp)
 }
 
+// GetUploadPolicyWithResponse Read the active global upload and download-package policy
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/v1/resources/admin/policy (the `GetUploadPolicy` operationId).
+func (c *ClientWithResponses) GetUploadPolicyWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetUploadPolicyResponse, error) {
+	rsp, err := c.GetUploadPolicy(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetUploadPolicyResponse(rsp)
+}
+
+// SetUploadPolicyWithBodyWithResponse Update the global upload and download-package policy
+//
+// Validates the current revision and deployment limits before committing the new revision and an automatic audit record. New operations use the new policy immediately.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /api/v1/resources/admin/policy (the `SetUploadPolicy` operationId).
+func (c *ClientWithResponses) SetUploadPolicyWithBodyWithResponse(ctx context.Context, params *SetUploadPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetUploadPolicyResponse, error) {
+	rsp, err := c.SetUploadPolicyWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetUploadPolicyResponse(rsp)
+}
+
+// SetUploadPolicyWithResponse Update the global upload and download-package policy
+//
+// Validates the current revision and deployment limits before committing the new revision and an automatic audit record. New operations use the new policy immediately.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /api/v1/resources/admin/policy (the `SetUploadPolicy` operationId).
+func (c *ClientWithResponses) SetUploadPolicyWithResponse(ctx context.Context, params *SetUploadPolicyParams, body SetUploadPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*SetUploadPolicyResponse, error) {
+	rsp, err := c.SetUploadPolicy(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetUploadPolicyResponse(rsp)
+}
+
 // GetCapabilitiesWithResponse GetCapabilities
 //
-// Returns the current original-upload license reference. With a managed legal source, the URL is pinned to the same version as the digest. An unavailable current license returns 503.
+// Returns the active upload and download-package limits and original-upload license. With a managed legal source, the URL is pinned to the same version as the digest. An unavailable policy or license returns 503.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -11332,6 +11747,121 @@ func ParseCreateDraftResponse(rsp *http.Response) (*CreateDraftResponse, error) 
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON413 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetUploadPolicyResponse parses an HTTP response from a GetUploadPolicyWithResponse call
+func ParseGetUploadPolicyResponse(rsp *http.Response) (*GetUploadPolicyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetUploadPolicyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest UploadPolicyView
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetUploadPolicyResponse parses an HTTP response from a SetUploadPolicyWithResponse call
+func ParseSetUploadPolicyResponse(rsp *http.Response) (*SetUploadPolicyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetUploadPolicyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest UploadPolicy
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
 		var dest Problem

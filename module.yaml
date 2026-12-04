@@ -30,6 +30,7 @@ capabilities:
   - resources.read
   - resources.write
   - resources.manage
+  - resources.policy.manage
 capability_requires:
   resources.read:
     - id: identity
@@ -40,11 +41,17 @@ capability_requires:
   resources.manage:
     - id: identity
       api: 1
+  resources.policy.manage:
+    - id: identity
+      api: 1
 specifications:
   - docs/spec/account-query.md
   - docs/spec/resources.md
   - docs/spec/ui-data.md
 scenario_tests:
+  RES-POLICY-01:
+    - upload_policy_test.go#TestHTTPUploadPolicyChecksGlobalPermission
+    - upload_policy_test.go#TestUploadPolicyIsRevisionedAuditedAndUsedByEveryInstance
   GUARD-01:
     - guard_scoped_reads_test.go#TestGuardMixedResourceRoutesRetainProviderAdmission
   GUARD-02:
@@ -129,6 +136,7 @@ scenario_tests:
     - http_test.go#TestCoverageHTTPAndAccessMethods
     - collation_test.go#TestUTF8CollationPaginationAndOwnedReferences
   RES-11:
+    - grant_subjects_test.go#TestGrantListReadsCurrentSubjectLabelsOnlyAfterAuthorization
     - integration_test.go#TestReviewInspectionIsScopedAndGrantListsIdentifySubjects
     - review_routes_test.go#TestReviewReferenceAndSafeFilePreview
   RES-12:

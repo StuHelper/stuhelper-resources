@@ -1093,10 +1093,16 @@ func (s *Service) Grants(ctx context.Context, p Principal, id string, n int, aft
 		}
 		return nil
 	})
+	if e != nil {
+		return GrantPage{}, e
+	}
+	if e = s.addGrantSubjects(ctx, out.Items); e != nil {
+		return GrantPage{}, e
+	}
 	if len(out.Items) == n {
 		out.NextCursor = out.Items[n-1].ID
 	}
-	return out, e
+	return out, nil
 }
 
 // requestCreation keeps the resource revision for the event while encoding

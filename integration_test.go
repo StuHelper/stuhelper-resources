@@ -47,7 +47,7 @@ func (a *authority) Check(_ context.Context, p resources.Principal, action, scop
 	if a.deny[action] || a.deny[p.Key()+":"+action] {
 		return resources.ErrDenied
 	}
-	if action == "taxonomy.manage" || action == "coverage.manage" {
+	if action == "taxonomy.manage" || action == "coverage.manage" || action == "policy.manage" {
 		if p == global {
 			return nil
 		}
@@ -250,7 +250,7 @@ func newFixture(t *testing.T) *fixture {
 	must(t, e)
 	_, e = admin.Exec(fmt.Sprintf(`CREATE ROLE %s LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
  GRANT USAGE ON SCHEMA resources TO %s; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA resources TO %s;
- REVOKE UPDATE,DELETE ON resources.audit,resources.replays,resources.category_revisions,resources.inbox FROM %[4]s;
+ REVOKE UPDATE,DELETE ON resources.audit,resources.replays,resources.category_revisions,resources.inbox,resources.upload_policy_revisions FROM %[4]s;
  REVOKE INSERT,UPDATE,DELETE ON resources.list_cursor_key FROM %[4]s;
  REVOKE ALL ON SCHEMA public FROM PUBLIC; CREATE SCHEMA foreign_module; CREATE TABLE foreign_module.private (id text); REVOKE ALL ON SCHEMA foreign_module FROM PUBLIC;`, role, role, role, role))
 	must(t, e)
@@ -630,7 +630,7 @@ func TestAmbiguousPublicationRecoveryAndRetryBudget(t *testing.T) {
 }
 func TestDatabaseIsolationAndAtomicAudit(t *testing.T) {
 	h := newFixture(t)
-	for _, query := range []string{`SELECT * FROM foreign_module.private`, `CREATE TABLE resources.forbidden(id text)`, `UPDATE resources.audit SET data='{}'`, `DELETE FROM resources.replays`, `UPDATE resources.category_revisions SET data='{}'`} {
+	for _, query := range []string{`SELECT * FROM foreign_module.private`, `CREATE TABLE resources.forbidden(id text)`, `UPDATE resources.audit SET data='{}'`, `DELETE FROM resources.replays`, `UPDATE resources.category_revisions SET data='{}'`, `DELETE FROM resources.upload_policy_revisions`} {
 		if _, e := h.db.Exec(query); e == nil {
 			t.Fatalf("runtime escaped privileges: %s", query)
 		}

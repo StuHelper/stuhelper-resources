@@ -308,11 +308,13 @@ type RequestRecord struct {
 	ExternalID string
 }
 type Grant struct {
-	SubjectKey string     `json:"subject_key"`
-	ID         string     `json:"id"`
-	Revision   int64      `json:"revision"`
-	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
-	Revoked    bool       `json:"revoked"`
+	SubjectLabel   string     `json:"subject_label,omitempty"`
+	SubjectShortID string     `json:"subject_short_id,omitempty"`
+	SubjectKey     string     `json:"subject_key"`
+	ID             string     `json:"id"`
+	Revision       int64      `json:"revision"`
+	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
+	Revoked        bool       `json:"revoked"`
 }
 type GrantWrite struct {
 	Revision   int64      `json:"revision"`
@@ -470,14 +472,26 @@ type Entitlement struct {
 	Purchased bool
 	Member    bool
 }
+
+// GrantSubject carries current public profile labels for an already authorized grant.
+type GrantSubject struct {
+	Label, ShortID string
+}
+
+type GrantSubjectDirectory interface {
+	GrantSubjects(context.Context, []Principal) (map[Principal]GrantSubject, error)
+}
+
 type Dependencies struct {
-	Authority   Authority
-	Catalog     Catalog
-	Files       Files
-	Moderation  Moderation
-	TermsSource TermsSource
+	GrantSubjects GrantSubjectDirectory
+	Authority     Authority
+	Catalog       Catalog
+	Files         Files
+	Moderation    Moderation
+	TermsSource   TermsSource
 }
 type Config struct {
+	UploadPolicyLimits                                                                      UploadPolicyLimits
 	UploadProfiles                                                                          []UploadProfile
 	Clock                                                                                   func() time.Time
 	Terms                                                                                   Terms
@@ -535,6 +549,8 @@ type Repository interface {
 	OutboxReader
 }
 type Transaction interface {
+	UploadPolicy() (UploadPolicy, error)
+	SaveUploadPolicy(UploadPolicy) error
 	RetainsSource(mediaVersionID string) (bool, error)
 	FailedCleanupJob(resourceID string) (Job, error)
 	Coverage(string) (Coverage, error)
