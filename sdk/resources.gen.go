@@ -1811,7 +1811,7 @@ type ClientInterface interface {
 
 	// GetCapabilities GetCapabilities
 	//
-	// Returns the active upload and download-package limits and original-upload license. With a managed legal source, the URL is pinned to the same version as the digest. An unavailable policy or license returns 503.
+	// Returns the active upload limits, effective download-package limits and original-upload license. The download-package limits use the stricter of the current Resources and Media limits. With a managed legal source, the URL is pinned to the same version as the digest. An unavailable policy or license returns 503.
 	//
 	// Corresponds with GET /api/v1/resources/capabilities (the `GetCapabilities` operationId).
 	GetCapabilities(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2114,12 +2114,16 @@ type ClientInterface interface {
 
 	// CreatePackageWithBody CreatePackage
 	//
+	// Admits a new package using the stricter current Resources and Media limits for deliverable files and bytes per part. Returns 413 if a deliverable file cannot fit or the number of parts would exceed the Resources limit. Unavailable admission limits return 503. An authorized replay uses the saved parts until they expire.
+	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /api/v1/resources/packages (the `CreatePackage` operationId).
 	CreatePackageWithBody(ctx context.Context, params *CreatePackageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CreatePackage CreatePackage
+	//
+	// Admits a new package using the stricter current Resources and Media limits for deliverable files and bytes per part. Returns 413 if a deliverable file cannot fit or the number of parts would exceed the Resources limit. Unavailable admission limits return 503. An authorized replay uses the saved parts until they expire.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -2288,7 +2292,7 @@ func (c *Client) SetUploadPolicy(ctx context.Context, params *SetUploadPolicyPar
 
 // GetCapabilities GetCapabilities
 //
-// Returns the active upload and download-package limits and original-upload license. With a managed legal source, the URL is pinned to the same version as the digest. An unavailable policy or license returns 503.
+// Returns the active upload limits, effective download-package limits and original-upload license. The download-package limits use the stricter of the current Resources and Media limits. With a managed legal source, the URL is pinned to the same version as the digest. An unavailable policy or license returns 503.
 //
 // Corresponds with GET /api/v1/resources/capabilities (the `GetCapabilities` operationId).
 func (c *Client) GetCapabilities(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -3021,6 +3025,8 @@ func (c *Client) GetOwnResourceSummary(ctx context.Context, reqEditors ...Reques
 
 // CreatePackageWithBody CreatePackage
 //
+// Admits a new package using the stricter current Resources and Media limits for deliverable files and bytes per part. Returns 413 if a deliverable file cannot fit or the number of parts would exceed the Resources limit. Unavailable admission limits return 503. An authorized replay uses the saved parts until they expire.
+//
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /api/v1/resources/packages (the `CreatePackage` operationId).
@@ -3037,6 +3043,8 @@ func (c *Client) CreatePackageWithBody(ctx context.Context, params *CreatePackag
 }
 
 // CreatePackage CreatePackage
+//
+// Admits a new package using the stricter current Resources and Media limits for deliverable files and bytes per part. Returns 413 if a deliverable file cannot fit or the number of parts would exceed the Resources limit. Unavailable admission limits return 503. An authorized replay uses the saved parts until they expire.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -6490,7 +6498,7 @@ type ClientWithResponsesInterface interface {
 
 	// GetCapabilitiesWithResponse GetCapabilities
 	//
-	// Returns the active upload and download-package limits and original-upload license. With a managed legal source, the URL is pinned to the same version as the digest. An unavailable policy or license returns 503.
+	// Returns the active upload limits, effective download-package limits and original-upload license. The download-package limits use the stricter of the current Resources and Media limits. With a managed legal source, the URL is pinned to the same version as the digest. An unavailable policy or license returns 503.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -6827,12 +6835,16 @@ type ClientWithResponsesInterface interface {
 
 	// CreatePackageWithBodyWithResponse CreatePackage
 	//
+	// Admits a new package using the stricter current Resources and Media limits for deliverable files and bytes per part. Returns 413 if a deliverable file cannot fit or the number of parts would exceed the Resources limit. Unavailable admission limits return 503. An authorized replay uses the saved parts until they expire.
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /api/v1/resources/packages (the `CreatePackage` operationId).
 	CreatePackageWithBodyWithResponse(ctx context.Context, params *CreatePackageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreatePackageResponse, error)
 
 	// CreatePackageWithResponse CreatePackage
+	//
+	// Admits a new package using the stricter current Resources and Media limits for deliverable files and bytes per part. Returns 413 if a deliverable file cannot fit or the number of parts would exceed the Resources limit. Unavailable admission limits return 503. An authorized replay uses the saved parts until they expire.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -10882,7 +10894,7 @@ func (c *ClientWithResponses) SetUploadPolicyWithResponse(ctx context.Context, p
 
 // GetCapabilitiesWithResponse GetCapabilities
 //
-// Returns the active upload and download-package limits and original-upload license. With a managed legal source, the URL is pinned to the same version as the digest. An unavailable policy or license returns 503.
+// Returns the active upload limits, effective download-package limits and original-upload license. The download-package limits use the stricter of the current Resources and Media limits. With a managed legal source, the URL is pinned to the same version as the digest. An unavailable policy or license returns 503.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -11477,6 +11489,8 @@ func (c *ClientWithResponses) GetOwnResourceSummaryWithResponse(ctx context.Cont
 
 // CreatePackageWithBodyWithResponse CreatePackage
 //
+// Admits a new package using the stricter current Resources and Media limits for deliverable files and bytes per part. Returns 413 if a deliverable file cannot fit or the number of parts would exceed the Resources limit. Unavailable admission limits return 503. An authorized replay uses the saved parts until they expire.
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /api/v1/resources/packages (the `CreatePackage` operationId).
@@ -11489,6 +11503,8 @@ func (c *ClientWithResponses) CreatePackageWithBodyWithResponse(ctx context.Cont
 }
 
 // CreatePackageWithResponse CreatePackage
+//
+// Admits a new package using the stricter current Resources and Media limits for deliverable files and bytes per part. Returns 413 if a deliverable file cannot fit or the number of parts would exceed the Resources limit. Unavailable admission limits return 503. An authorized replay uses the saved parts until they expire.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

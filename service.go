@@ -47,13 +47,13 @@ func New(repo Repository, deps Dependencies, cfg Config) (*Service, error) {
 // OperationTimeout bounds stream preflight and a single stalled transfer operation.
 func (s *Service) OperationTimeout() time.Duration { return s.cfg.OperationTimeout }
 
-// Capabilities returns static configuration. Use CurrentCapabilities when a
-// managed source provides the original-upload license.
+// Capabilities returns startup configuration. CurrentCapabilities resolves the
+// active license and the effective upload and download-package limits.
 func (s *Service) Capabilities() Capabilities {
 	return s.capabilities(s.cfg.Terms, s.cfg.initialUploadPolicy())
 }
 
-// CurrentCapabilities resolves the license that a new original upload must accept.
+// CurrentCapabilities resolves the current original-upload license and limits.
 func (s *Service) CurrentCapabilities(ctx context.Context) (Capabilities, error) {
 	terms, err := s.currentTerms(ctx)
 	if err != nil {
@@ -63,7 +63,12 @@ func (s *Service) CurrentCapabilities(ctx context.Context) (Capabilities, error)
 	if err != nil {
 		return Capabilities{}, err
 	}
-	return s.capabilities(terms, policy), nil
+	caps := s.capabilities(terms, policy)
+	caps.MaxPackageFiles, caps.MaxPackageBytes, err = s.packageAdmissionLimits(ctx, policy)
+	if err != nil {
+		return Capabilities{}, err
+	}
+	return caps, nil
 }
 
 func (s *Service) capabilities(terms Terms, policy UploadPolicy) Capabilities {

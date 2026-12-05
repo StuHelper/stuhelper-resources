@@ -432,6 +432,12 @@ type Files interface {
 	ReviewDownload(context.Context, Principal, string, string, io.Writer) error
 }
 
+// ArchiveAdmissionPolicy is an optional Files extension that provides the
+// current Media limits per part when admitting new download packages.
+type ArchiveAdmissionPolicy interface {
+	ArchiveAdmissionLimits(context.Context) (files int, bytes int64, err error)
+}
+
 // RangeFiles is an optional Files extension for direct byte-range delivery.
 type RangeFiles interface {
 	DownloadRange(context.Context, Principal, string, ByteRange, io.Writer) error
