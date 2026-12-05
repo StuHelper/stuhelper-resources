@@ -499,6 +499,7 @@ type Dependencies struct {
 type Config struct {
 	UploadPolicyLimits                                                                      UploadPolicyLimits
 	UploadProfiles                                                                          []UploadProfile
+	UploadPurposeAlternates                                                                 []UploadProfile
 	Clock                                                                                   func() time.Time
 	Terms                                                                                   Terms
 	AllowedTypes                                                                            []string
@@ -555,6 +556,8 @@ type Repository interface {
 	OutboxReader
 }
 type Transaction interface {
+	UploadPurpose(string, string) (UploadPurposeUpdate, error)
+	SaveUploadPurpose(string, string, UploadPurposeUpdate) error
 	UploadPolicy() (UploadPolicy, error)
 	SaveUploadPolicy(UploadPolicy) error
 	RetainsSource(mediaVersionID string) (bool, error)

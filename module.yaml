@@ -31,6 +31,7 @@ capabilities:
   - resources.write
   - resources.manage
   - resources.policy.manage
+  - resources.upload-purpose.manage
 capability_requires:
   resources.read:
     - id: identity
@@ -41,6 +42,9 @@ capability_requires:
   resources.manage:
     - id: identity
       api: 1
+  resources.upload-purpose.manage:
+    - id: identity
+      api: 1
   resources.policy.manage:
     - id: identity
       api: 1
@@ -49,6 +53,8 @@ specifications:
   - docs/spec/resources.md
   - docs/spec/ui-data.md
 scenario_tests:
+  RES-UPLOAD-PURPOSE-01:
+    - upload_purpose_test.go#TestUploadPurposeMappingIsScopedRevisionedAndAudited
   RES-POLICY-01:
     - upload_policy_test.go#TestHTTPUploadPolicyChecksGlobalPermission
     - upload_policy_test.go#TestUploadPolicyIsRevisionedAuditedAndUsedByEveryInstance
