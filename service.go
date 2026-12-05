@@ -9,26 +9,22 @@ import (
 )
 
 type Service struct {
-	repo Repository
-	deps Dependencies
-	cfg  Config
-	now  func() time.Time
+	repo           Repository
+	deps           Dependencies
+	cfg            Config
+	now            func() time.Time
+	uploadPurposes map[uploadPurposeKey][]string
 }
 
 func New(repo Repository, deps Dependencies, cfg Config) (*Service, error) {
 	if repo == nil || deps.Authority == nil || deps.Catalog == nil || deps.Files == nil || deps.Moderation == nil || (deps.TermsSource == nil && !validTerms(cfg.Terms)) || len(cfg.UploadProfiles) > 100 || cfg.MaxDirectoryDepth < 1 || cfg.MaxDirectoryDepth > 16 || cfg.MaxRecords < 1 || cfg.MaxRecords > 1000000 || cfg.MaxOperations < 1 || cfg.MaxOperations > 10000000 || cfg.MaxJobs < 1 || cfg.MaxJobs > 100000 || cfg.OperationTimeout < time.Second || cfg.OperationTimeout > time.Minute || cfg.Lease < 2*cfg.OperationTimeout || cfg.Lease > 10*time.Minute || cfg.MaxAttempts < 1 || cfg.MaxAttempts > 10 {
 		return nil, ErrInput
 	}
-	seenPurpose := map[string]bool{}
-	seenBinding := map[string]bool{}
-	for _, up := range cfg.UploadProfiles {
-		binding := up.SchoolID + ":" + up.Access
-		if !optionalID(up.SchoolID) || (up.Access != "public" && up.Access != "restricted") || !validID(up.Purpose) || seenPurpose[up.Purpose] || seenBinding[binding] {
-			return nil, ErrInput
-		}
-		seenPurpose[up.Purpose] = true
-		seenBinding[binding] = true
+	purposes, err := purposeCandidates(cfg.UploadProfiles, cfg.UploadPurposeAlternates)
+	if err != nil {
+		return nil, err
 	}
+	cfg.UploadProfiles = slices.Clone(cfg.UploadProfiles)
 	cfg.AllowedTypes = slices.Clone(cfg.AllowedTypes)
 	cfg.UploadPolicyLimits = cfg.policyCeilings()
 	if !cfg.UploadPolicyLimits.valid() || !cfg.initialUploadPolicy().valid(cfg.UploadPolicyLimits) || cfg.PackageTTL < time.Minute || cfg.PackageTTL > time.Hour {
@@ -41,7 +37,7 @@ func New(repo Repository, deps Dependencies, cfg Config) (*Service, error) {
 	if deps.TermsSource != nil {
 		cfg.Terms = Terms{}
 	}
-	return &Service{repo: repo, deps: deps, cfg: cfg, now: func() time.Time { return clock().UTC() }}, nil
+	return &Service{repo: repo, deps: deps, cfg: cfg, uploadPurposes: purposes, now: func() time.Time { return clock().UTC() }}, nil
 }
 
 // OperationTimeout bounds stream preflight and a single stalled transfer operation.
@@ -64,6 +60,11 @@ func (s *Service) CurrentCapabilities(ctx context.Context) (Capabilities, error)
 		return Capabilities{}, err
 	}
 	caps := s.capabilities(terms, policy)
+	profiles, err := s.currentUploadProfiles(ctx)
+	if err != nil {
+		return Capabilities{}, err
+	}
+	caps.UploadProfiles = append([]UploadProfile{}, profiles...)
 	caps.MaxPackageFiles, caps.MaxPackageBytes, err = s.packageAdmissionLimits(ctx, policy)
 	if err != nil {
 		return Capabilities{}, err
@@ -233,6 +234,8 @@ func eventTargetAndRevision(id string, value any) (string, int64) {
 			revision = v.Revision
 		}
 	case UploadPolicy:
+		revision = v.Revision
+	case UploadPurposeView:
 		revision = v.Revision
 	case Package:
 		if target == "" {

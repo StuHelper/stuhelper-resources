@@ -464,6 +464,24 @@ func (e UploadProfileAccess) Valid() bool {
 	}
 }
 
+// Defines values for UploadPurposeViewAccess.
+const (
+	UploadPurposeViewAccessPublic     UploadPurposeViewAccess = "public"
+	UploadPurposeViewAccessRestricted UploadPurposeViewAccess = "restricted"
+)
+
+// Valid indicates whether the value is a known member of the UploadPurposeViewAccess enum.
+func (e UploadPurposeViewAccess) Valid() bool {
+	switch e {
+	case UploadPurposeViewAccessPublic:
+		return true
+	case UploadPurposeViewAccessRestricted:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for VersionState.
 const (
 	VersionStateApproved   VersionState = "approved"
@@ -614,6 +632,24 @@ func (e ListResourcesParamsAccess) Valid() bool {
 	case ListResourcesParamsAccessPublic:
 		return true
 	case ListResourcesParamsAccessRestricted:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SetUploadPurposeMappingParamsAccess.
+const (
+	SetUploadPurposeMappingParamsAccessPublic     SetUploadPurposeMappingParamsAccess = "public"
+	SetUploadPurposeMappingParamsAccessRestricted SetUploadPurposeMappingParamsAccess = "restricted"
+)
+
+// Valid indicates whether the value is a known member of the SetUploadPurposeMappingParamsAccess enum.
+func (e SetUploadPurposeMappingParamsAccess) Valid() bool {
+	switch e {
+	case SetUploadPurposeMappingParamsAccessPublic:
+		return true
+	case SetUploadPurposeMappingParamsAccessRestricted:
 		return true
 	default:
 		return false
@@ -1313,6 +1349,29 @@ type UploadProfile struct {
 // UploadProfileAccess defines model for UploadProfile.Access.
 type UploadProfileAccess string
 
+// UploadPurposeUpdate defines model for UploadPurposeUpdate.
+type UploadPurposeUpdate struct {
+	Purpose  string `json:"purpose"`
+	Revision int64  `json:"revision"`
+}
+
+// UploadPurposeView defines model for UploadPurposeView.
+type UploadPurposeView struct {
+	Access     UploadPurposeViewAccess `json:"access"`
+	Candidates []string                `json:"candidates"`
+	Purpose    string                  `json:"purpose"`
+	Revision   int64                   `json:"revision"`
+	SchoolId   string                  `json:"school_id"`
+}
+
+// UploadPurposeViewAccess defines model for UploadPurposeView.Access.
+type UploadPurposeViewAccess string
+
+// UploadPurposeViewList defines model for UploadPurposeViewList.
+type UploadPurposeViewList struct {
+	Items []UploadPurposeView `json:"items"`
+}
+
 // Value defines model for Value.
 type Value struct {
 	Number *int64  `json:"number,omitempty"`
@@ -1380,6 +1439,14 @@ type CreateDraftParams struct {
 type SetUploadPolicyParams struct {
 	IdempotencyKey string `json:"Idempotency-Key"`
 }
+
+// SetUploadPurposeMappingParams defines parameters for SetUploadPurposeMapping.
+type SetUploadPurposeMappingParams struct {
+	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
+// SetUploadPurposeMappingParamsAccess defines parameters for SetUploadPurposeMapping.
+type SetUploadPurposeMappingParamsAccess string
 
 // ListCategoriesParams defines parameters for ListCategories.
 type ListCategoriesParams struct {
@@ -1646,6 +1713,9 @@ type CreateDraftJSONRequestBody = DraftWrite
 // SetUploadPolicyJSONRequestBody defines body for SetUploadPolicy for application/json ContentType.
 type SetUploadPolicyJSONRequestBody = UploadPolicy
 
+// SetUploadPurposeMappingJSONRequestBody defines body for SetUploadPurposeMapping for application/json ContentType.
+type SetUploadPurposeMappingJSONRequestBody = UploadPurposeUpdate
+
 // PutCategoryJSONRequestBody defines body for PutCategory for application/json ContentType.
 type PutCategoryJSONRequestBody = CategoryWrite
 
@@ -1808,6 +1878,31 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /api/v1/resources/admin/policy (the `SetUploadPolicy` operationId).
 	SetUploadPolicy(ctx context.Context, params *SetUploadPolicyParams, body SetUploadPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListUploadPurposeMappings List upload purpose settings
+	//
+	// Lists installed choices only for schools the viewer may manage with resources.upload-purpose.manage. Revision zero denotes the deployment default.
+	//
+	// Corresponds with GET /api/v1/resources/admin/upload-purposes (the `ListUploadPurposeMappings` operationId).
+	ListUploadPurposeMappings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetUploadPurposeMappingWithBody Set upload purpose settings
+	//
+	// Selects a verified purpose for the school and visibility at the supplied revision. Uses school-scoped resources.upload-purpose.manage. Returns 409 for a stale revision or a changed request under the same idempotency key. Changes apply to newly admitted uploads.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /api/v1/resources/admin/upload-purposes/{school_id}/{access} (the `SetUploadPurposeMapping` operationId).
+	SetUploadPurposeMappingWithBody(ctx context.Context, schoolId string, access SetUploadPurposeMappingParamsAccess, params *SetUploadPurposeMappingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetUploadPurposeMapping Set upload purpose settings
+	//
+	// Selects a verified purpose for the school and visibility at the supplied revision. Uses school-scoped resources.upload-purpose.manage. Returns 409 for a stale revision or a changed request under the same idempotency key. Changes apply to newly admitted uploads.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /api/v1/resources/admin/upload-purposes/{school_id}/{access} (the `SetUploadPurposeMapping` operationId).
+	SetUploadPurposeMapping(ctx context.Context, schoolId string, access SetUploadPurposeMappingParamsAccess, params *SetUploadPurposeMappingParams, body SetUploadPurposeMappingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetCapabilities GetCapabilities
 	//
@@ -2280,6 +2375,61 @@ func (c *Client) SetUploadPolicyWithBody(ctx context.Context, params *SetUploadP
 // Corresponds with PUT /api/v1/resources/admin/policy (the `SetUploadPolicy` operationId).
 func (c *Client) SetUploadPolicy(ctx context.Context, params *SetUploadPolicyParams, body SetUploadPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetUploadPolicyRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListUploadPurposeMappings List upload purpose settings
+//
+// Lists installed choices only for schools the viewer may manage with resources.upload-purpose.manage. Revision zero denotes the deployment default.
+//
+// Corresponds with GET /api/v1/resources/admin/upload-purposes (the `ListUploadPurposeMappings` operationId).
+func (c *Client) ListUploadPurposeMappings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListUploadPurposeMappingsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetUploadPurposeMappingWithBody Set upload purpose settings
+//
+// Selects a verified purpose for the school and visibility at the supplied revision. Uses school-scoped resources.upload-purpose.manage. Returns 409 for a stale revision or a changed request under the same idempotency key. Changes apply to newly admitted uploads.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /api/v1/resources/admin/upload-purposes/{school_id}/{access} (the `SetUploadPurposeMapping` operationId).
+func (c *Client) SetUploadPurposeMappingWithBody(ctx context.Context, schoolId string, access SetUploadPurposeMappingParamsAccess, params *SetUploadPurposeMappingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetUploadPurposeMappingRequestWithBody(c.Server, schoolId, access, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetUploadPurposeMapping Set upload purpose settings
+//
+// Selects a verified purpose for the school and visibility at the supplied revision. Uses school-scoped resources.upload-purpose.manage. Returns 409 for a stale revision or a changed request under the same idempotency key. Changes apply to newly admitted uploads.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /api/v1/resources/admin/upload-purposes/{school_id}/{access} (the `SetUploadPurposeMapping` operationId).
+func (c *Client) SetUploadPurposeMapping(ctx context.Context, schoolId string, access SetUploadPurposeMappingParamsAccess, params *SetUploadPurposeMappingParams, body SetUploadPurposeMappingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetUploadPurposeMappingRequest(c.Server, schoolId, access, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -3517,6 +3667,100 @@ func NewSetUploadPolicyRequestWithBody(server string, params *SetUploadPolicyPar
 	}
 
 	operationPath := fmt.Sprintf("/api/v1/resources/admin/policy")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Idempotency-Key", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewListUploadPurposeMappingsRequest constructs an http.Request for the ListUploadPurposeMappings method
+func NewListUploadPurposeMappingsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/resources/admin/upload-purposes")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetUploadPurposeMappingRequest calls the generic SetUploadPurposeMapping builder with application/json body
+func NewSetUploadPurposeMappingRequest(server string, schoolId string, access SetUploadPurposeMappingParamsAccess, params *SetUploadPurposeMappingParams, body SetUploadPurposeMappingJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetUploadPurposeMappingRequestWithBody(server, schoolId, access, params, "application/json", bodyReader)
+}
+
+// NewSetUploadPurposeMappingRequestWithBody constructs an http.Request for the SetUploadPurposeMapping method, with any body, and a specified content type
+func NewSetUploadPurposeMappingRequestWithBody(server string, schoolId string, access SetUploadPurposeMappingParamsAccess, params *SetUploadPurposeMappingParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "school_id", schoolId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "access", access, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/resources/admin/upload-purposes/%s/%s", pathParam0, pathParam1)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -6496,6 +6740,33 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /api/v1/resources/admin/policy (the `SetUploadPolicy` operationId).
 	SetUploadPolicyWithResponse(ctx context.Context, params *SetUploadPolicyParams, body SetUploadPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*SetUploadPolicyResponse, error)
 
+	// ListUploadPurposeMappingsWithResponse List upload purpose settings
+	//
+	// Lists installed choices only for schools the viewer may manage with resources.upload-purpose.manage. Revision zero denotes the deployment default.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/v1/resources/admin/upload-purposes (the `ListUploadPurposeMappings` operationId).
+	ListUploadPurposeMappingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListUploadPurposeMappingsResponse, error)
+
+	// SetUploadPurposeMappingWithBodyWithResponse Set upload purpose settings
+	//
+	// Selects a verified purpose for the school and visibility at the supplied revision. Uses school-scoped resources.upload-purpose.manage. Returns 409 for a stale revision or a changed request under the same idempotency key. Changes apply to newly admitted uploads.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /api/v1/resources/admin/upload-purposes/{school_id}/{access} (the `SetUploadPurposeMapping` operationId).
+	SetUploadPurposeMappingWithBodyWithResponse(ctx context.Context, schoolId string, access SetUploadPurposeMappingParamsAccess, params *SetUploadPurposeMappingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetUploadPurposeMappingResponse, error)
+
+	// SetUploadPurposeMappingWithResponse Set upload purpose settings
+	//
+	// Selects a verified purpose for the school and visibility at the supplied revision. Uses school-scoped resources.upload-purpose.manage. Returns 409 for a stale revision or a changed request under the same idempotency key. Changes apply to newly admitted uploads.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /api/v1/resources/admin/upload-purposes/{school_id}/{access} (the `SetUploadPurposeMapping` operationId).
+	SetUploadPurposeMappingWithResponse(ctx context.Context, schoolId string, access SetUploadPurposeMappingParamsAccess, params *SetUploadPurposeMappingParams, body SetUploadPurposeMappingJSONRequestBody, reqEditors ...RequestEditorFn) (*SetUploadPurposeMappingResponse, error)
+
 	// GetCapabilitiesWithResponse GetCapabilities
 	//
 	// Returns the active upload limits, effective download-package limits and original-upload license. The download-package limits use the stricter of the current Resources and Media limits. With a managed legal source, the URL is pinned to the same version as the digest. An unavailable policy or license returns 503.
@@ -7240,6 +7511,151 @@ func (r SetUploadPolicyResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r SetUploadPolicyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListUploadPurposeMappingsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *UploadPurposeViewList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Problem
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Problem
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListUploadPurposeMappingsResponse) GetJSON200() *UploadPurposeViewList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListUploadPurposeMappingsResponse) GetJSON401() *Problem {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListUploadPurposeMappingsResponse) GetJSON403() *Problem {
+	return r.JSON403
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ListUploadPurposeMappingsResponse) GetJSON503() *Problem {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r ListUploadPurposeMappingsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListUploadPurposeMappingsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListUploadPurposeMappingsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListUploadPurposeMappingsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetUploadPurposeMappingResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *UploadPurposeView
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Problem
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Problem
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Problem
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Problem
+	// JSON413 the response for an HTTP 413 `application/json` response
+	JSON413 *Problem
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetUploadPurposeMappingResponse) GetJSON200() *UploadPurposeView {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SetUploadPurposeMappingResponse) GetJSON400() *Problem {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r SetUploadPurposeMappingResponse) GetJSON401() *Problem {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r SetUploadPurposeMappingResponse) GetJSON403() *Problem {
+	return r.JSON403
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r SetUploadPurposeMappingResponse) GetJSON409() *Problem {
+	return r.JSON409
+}
+
+// GetJSON413 returns the response for an HTTP 413 `application/json` response
+func (r SetUploadPurposeMappingResponse) GetJSON413() *Problem {
+	return r.JSON413
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r SetUploadPurposeMappingResponse) GetJSON503() *Problem {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r SetUploadPurposeMappingResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetUploadPurposeMappingResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetUploadPurposeMappingResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetUploadPurposeMappingResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -10892,6 +11308,51 @@ func (c *ClientWithResponses) SetUploadPolicyWithResponse(ctx context.Context, p
 	return ParseSetUploadPolicyResponse(rsp)
 }
 
+// ListUploadPurposeMappingsWithResponse List upload purpose settings
+//
+// Lists installed choices only for schools the viewer may manage with resources.upload-purpose.manage. Revision zero denotes the deployment default.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/v1/resources/admin/upload-purposes (the `ListUploadPurposeMappings` operationId).
+func (c *ClientWithResponses) ListUploadPurposeMappingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListUploadPurposeMappingsResponse, error) {
+	rsp, err := c.ListUploadPurposeMappings(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListUploadPurposeMappingsResponse(rsp)
+}
+
+// SetUploadPurposeMappingWithBodyWithResponse Set upload purpose settings
+//
+// Selects a verified purpose for the school and visibility at the supplied revision. Uses school-scoped resources.upload-purpose.manage. Returns 409 for a stale revision or a changed request under the same idempotency key. Changes apply to newly admitted uploads.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /api/v1/resources/admin/upload-purposes/{school_id}/{access} (the `SetUploadPurposeMapping` operationId).
+func (c *ClientWithResponses) SetUploadPurposeMappingWithBodyWithResponse(ctx context.Context, schoolId string, access SetUploadPurposeMappingParamsAccess, params *SetUploadPurposeMappingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetUploadPurposeMappingResponse, error) {
+	rsp, err := c.SetUploadPurposeMappingWithBody(ctx, schoolId, access, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetUploadPurposeMappingResponse(rsp)
+}
+
+// SetUploadPurposeMappingWithResponse Set upload purpose settings
+//
+// Selects a verified purpose for the school and visibility at the supplied revision. Uses school-scoped resources.upload-purpose.manage. Returns 409 for a stale revision or a changed request under the same idempotency key. Changes apply to newly admitted uploads.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /api/v1/resources/admin/upload-purposes/{school_id}/{access} (the `SetUploadPurposeMapping` operationId).
+func (c *ClientWithResponses) SetUploadPurposeMappingWithResponse(ctx context.Context, schoolId string, access SetUploadPurposeMappingParamsAccess, params *SetUploadPurposeMappingParams, body SetUploadPurposeMappingJSONRequestBody, reqEditors ...RequestEditorFn) (*SetUploadPurposeMappingResponse, error) {
+	rsp, err := c.SetUploadPurposeMapping(ctx, schoolId, access, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetUploadPurposeMappingResponse(rsp)
+}
+
 // GetCapabilitiesWithResponse GetCapabilities
 //
 // Returns the active upload limits, effective download-package limits and original-upload license. The download-package limits use the stricter of the current Resources and Media limits. With a managed legal source, the URL is pinned to the same version as the digest. An unavailable policy or license returns 503.
@@ -11853,6 +12314,121 @@ func ParseSetUploadPolicyResponse(rsp *http.Response) (*SetUploadPolicyResponse,
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest UploadPolicy
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON413 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListUploadPurposeMappingsResponse parses an HTTP response from a ListUploadPurposeMappingsWithResponse call
+func ParseListUploadPurposeMappingsResponse(rsp *http.Response) (*ListUploadPurposeMappingsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListUploadPurposeMappingsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest UploadPurposeViewList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetUploadPurposeMappingResponse parses an HTTP response from a SetUploadPurposeMappingWithResponse call
+func ParseSetUploadPurposeMappingResponse(rsp *http.Response) (*SetUploadPurposeMappingResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetUploadPurposeMappingResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest UploadPurposeView
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
