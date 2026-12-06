@@ -79,7 +79,7 @@ func TestFileSetReusesDraftAndResubmitsWithNewReview(t *testing.T) {
 	if _, err := h.s.InspectReview(h.ctx, manager, pending.Proposal.ID); !errors.Is(err, r.ErrReviewSuperseded) {
 		t.Fatalf("old review still reachable: %v", err)
 	}
-	if _, err := h.s.ApplyDecision(h.ctx, manager, draft.ID, "late-review", r.Decision{ID: "late-review", VersionID: pending.Proposal.ID, Revision: pending.Revision, Action: "approve"}); !errors.Is(err, r.ErrConflict) {
+	if _, err := h.s.ApplyDecision(h.ctx, manager, draft.ID, "late-review", r.AdminDecision{ID: "late-review", VersionID: pending.Proposal.ID, Revision: pending.Revision, Action: "approve"}); !errors.Is(err, r.ErrConflict) {
 		t.Fatalf("old review affected the new attachment set: %v", err)
 	}
 	must(t, h.db.QueryRow(`SELECT count(*) FROM resources.versions WHERE resource_id=$1 AND data->'Version'->>'state' IN ('draft','pending')`, draft.ID).Scan(&count))
@@ -113,7 +113,7 @@ func TestFileSetPublishesAllAttachmentsTogether(t *testing.T) {
 	})
 	must(t, err)
 	h.drain(t)
-	_, err = h.s.ApplyDecision(h.ctx, manager, current.ID, "approve-attachments", r.Decision{ID: "approve-attachments", VersionID: draft.Proposal.ID, Revision: draft.Revision, Action: "approve"})
+	_, err = h.s.ApplyDecision(h.ctx, manager, current.ID, "approve-attachments", r.AdminDecision{ID: "approve-attachments", VersionID: draft.Proposal.ID, Revision: draft.Revision, Action: "approve"})
 	must(t, err)
 	h.drain(t)
 	visible, err := h.s.Get(h.ctx, reader, current.ID)

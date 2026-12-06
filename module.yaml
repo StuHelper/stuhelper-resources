@@ -30,6 +30,8 @@ capabilities:
   - resources.read
   - resources.write
   - resources.manage
+  - resources.policy.manage
+  - resources.upload-purpose.manage
 capability_requires:
   resources.read:
     - id: identity
@@ -40,11 +42,24 @@ capability_requires:
   resources.manage:
     - id: identity
       api: 1
+  resources.upload-purpose.manage:
+    - id: identity
+      api: 1
+  resources.policy.manage:
+    - id: identity
+      api: 1
 specifications:
   - docs/spec/account-query.md
   - docs/spec/resources.md
   - docs/spec/ui-data.md
 scenario_tests:
+  RES-UPLOAD-PURPOSE-01:
+    - upload_purpose_test.go#TestUploadPurposeMappingIsScopedRevisionedAndAudited
+  RES-POLICY-01:
+    - upload_policy_test.go#TestHTTPUploadPolicyChecksGlobalPermission
+    - upload_policy_test.go#TestUploadPolicyIsRevisionedAuditedAndUsedByEveryInstance
+  RES-POLICY-02:
+    - archive_admission_test.go#TestNewPackagesRespectLiveMediaLimitsAndPreserveAdmittedSnapshots
   GUARD-01:
     - guard_scoped_reads_test.go#TestGuardMixedResourceRoutesRetainProviderAdmission
   GUARD-02:
@@ -72,7 +87,8 @@ scenario_tests:
     - discovery_service_test.go#TestDiscoveryRejectsOtherSchoolAndDoesNotElevateOwners
     - discovery_service_test.go#TestDiscoveryRechecksPublicationAfterExternalAuthorization
   AUDIT-01:
-    - audit_integration_test.go#TestAuditWritesPreserveObjectAndOperationReason
+    - audit_integration_test.go#TestAuditWritesPreserveObjectAndAction
+    - audit_integration_test.go#TestHTTPAdminOperationsWithoutReasonStillAudit
     - outbox_audit_test.go#TestOutboxRevisionsSchoolScopedWorkerAuditAndFIFO
     - postgres/audit_query_test.go#TestPublicAuditQuery
   RES-01:
@@ -83,7 +99,7 @@ scenario_tests:
     - draft_workflow_test.go#TestOwnerDownloadReasonForUnpublishedProposal
     - draft_workflow_test.go#TestOwnerWriteReceiptUsesCurrentPublicationAccess
     - integration_test.go#TestPublicationContinuityAndStaleReview
-    - draft_workflow_test.go#TestDraftOneStepSubmitRejectionReasonWithdrawAndDelete
+    - draft_workflow_test.go#TestDraftOneStepSubmitRejectWithdrawAndDelete
     - publish_release_test.go#TestTemporaryBlockKeepsPendingReviewRecoverable
     - publish_release_test.go#TestPublishMediaReferenceReleasedOnConcurrentTaxonomyChangeBlockAndFailedReleaseRequeue
     - publish_release_test.go#TestBlockedApprovedProposalRestartsWithFreshOperationAndSourceRetention
@@ -128,6 +144,7 @@ scenario_tests:
     - http_test.go#TestCoverageHTTPAndAccessMethods
     - collation_test.go#TestUTF8CollationPaginationAndOwnedReferences
   RES-11:
+    - grant_subjects_test.go#TestGrantListReadsCurrentSubjectLabelsOnlyAfterAuthorization
     - integration_test.go#TestReviewInspectionIsScopedAndGrantListsIdentifySubjects
     - review_routes_test.go#TestReviewReferenceAndSafeFilePreview
   RES-12:
@@ -165,7 +182,7 @@ scenario_tests:
   RES-21:
     - dedup_instructor_test.go#TestCourseDuplicateDigestCheckAndVerifiedInstructorAttribution
   RES-18:
-    - draft_workflow_test.go#TestDraftOneStepSubmitRejectionReasonWithdrawAndDelete
+    - draft_workflow_test.go#TestDraftOneStepSubmitRejectWithdrawAndDelete
   RES-29:
     - attachments_test.go#TestFileSetReusesDraftAndResubmitsWithNewReview
   RES-30:

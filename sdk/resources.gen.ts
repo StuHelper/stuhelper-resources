@@ -4,6 +4,27 @@
  */
 
 export interface paths {
+    "/api/v1/resources/admin/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the active global upload and download-package policy */
+        get: operations["GetUploadPolicy"];
+        /**
+         * Update the global upload and download-package policy
+         * @description Validates the current revision and deployment limits before committing the new revision and an automatic audit record. New operations use the new policy immediately.
+         */
+        put: operations["SetUploadPolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/resources/capabilities": {
         parameters: {
             query?: never;
@@ -13,7 +34,7 @@ export interface paths {
         };
         /**
          * GetCapabilities
-         * @description Returns the current original-upload license reference. With a managed legal source, the URL is pinned to the same version as the digest. An unavailable current license returns 503.
+         * @description Returns the active upload limits, effective download-package limits and original-upload license. The download-package limits use the stricter of the current Resources and Media limits. With a managed legal source, the URL is pinned to the same version as the digest. An unavailable policy or license returns 503.
          */
         get: operations["GetCapabilities"];
         put?: never;
@@ -184,7 +205,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** ApplyDecision */
+        /**
+         * ApplyDecision
+         * @description Records a review decision for the current version and revision. The server records the actor, action, target and timestamp for audit.
+         */
         post: operations["ApplyDecision"];
         delete?: never;
         options?: never;
@@ -201,7 +225,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** ChangeState */
+        /**
+         * ChangeState
+         * @description Changes resource availability at the current revision. The server records the actor, action, target and timestamp for audit.
+         */
         post: operations["ChangeState"];
         delete?: never;
         options?: never;
@@ -306,7 +333,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** CreatePackage */
+        /**
+         * CreatePackage
+         * @description Admits a new package using the stricter current Resources and Media limits for deliverable files and bytes per part. Returns 413 if a deliverable file cannot fit or the number of parts would exceed the Resources limit. Unavailable admission limits return 503. An authorized replay uses the saved parts until they expire.
+         */
         post: operations["CreatePackage"];
         delete?: never;
         options?: never;
@@ -688,10 +718,84 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/resources/admin/upload-purposes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List upload purpose settings
+         * @description Lists installed choices only for schools the viewer may manage with resources.upload-purpose.manage. Revision zero denotes the deployment default.
+         */
+        get: operations["listUploadPurposeMappings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/resources/admin/upload-purposes/{school_id}/{access}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set upload purpose settings
+         * @description Selects a verified purpose for the school and visibility at the supplied revision. Uses school-scoped resources.upload-purpose.manage. Returns 409 for a stale revision or a changed request under the same idempotency key. Changes apply to newly admitted uploads.
+         */
+        put: operations["setUploadPurposeMapping"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        UploadPolicy: {
+            /** Format: int64 */
+            revision: number;
+            allowed_types: string[];
+            /** Format: int64 */
+            max_file_size: number;
+            /** Format: int64 */
+            max_package_bytes: number;
+            max_package_files: number;
+            max_package_parts: number;
+            package_ttl_seconds: number;
+        };
+        UploadPolicyLimits: {
+            allowed_types: string[];
+            /** Format: int64 */
+            max_file_size: number;
+            /** Format: int64 */
+            max_package_bytes: number;
+            max_package_files: number;
+            max_package_parts: number;
+        };
+        UploadPolicyView: {
+            /** Format: int64 */
+            revision: number;
+            allowed_types: string[];
+            /** Format: int64 */
+            max_file_size: number;
+            /** Format: int64 */
+            max_package_bytes: number;
+            max_package_files: number;
+            max_package_parts: number;
+            package_ttl_seconds: number;
+            limits: components["schemas"]["UploadPolicyLimits"];
+        };
         Problem: {
             code: string;
             request_id?: string;
@@ -887,14 +991,12 @@ export interface components {
             version_id: string;
             /** @enum {string} */
             action: "approve" | "reject";
-            reason: string;
         };
         StateChange: {
             /** Format: int64 */
             revision: number;
             /** @enum {string} */
             state: "published" | "unlisted" | "blocked";
-            reason: string;
         };
         /** @description Complaints require a category, nonblank contact details and one to four evidence entries. Withdrawals and appeals omit category. All requests require a nonblank reason of at most 2000 Unicode characters. For other, explain the violation in reason. */
         Request: {
@@ -937,8 +1039,12 @@ export interface components {
             /** Format: date-time */
             expires_at?: string;
             revoked: boolean;
-            /** @description Stable issuer/subject key, visible only to grant administrators. */
+            /** @description Opaque account reference for grant updates, provided only to grant administrators. */
             subject_key: string;
+            /** @description Current display name, when the granted user is visible in the caller's authorized scope. */
+            subject_label?: string;
+            /** @description Public short identifier, when the granted user is visible in the caller's authorized scope. */
+            subject_short_id?: string;
         };
         GrantPage: {
             items: components["schemas"]["Grant"][];
@@ -1108,6 +1214,23 @@ export interface components {
             /** @description Submit the updated attachments for review in the same transaction. */
             submit?: boolean;
         };
+        UploadPurposeView: {
+            school_id: string;
+            /** @enum {string} */
+            access: "public" | "restricted";
+            purpose: string;
+            /** Format: int64 */
+            revision: number;
+            candidates: string[];
+        };
+        UploadPurposeUpdate: {
+            /** Format: int64 */
+            revision: number;
+            purpose: string;
+        };
+        UploadPurposeViewList: {
+            items: components["schemas"]["UploadPurposeView"][];
+        };
     };
     responses: never;
     parameters: never;
@@ -1117,6 +1240,133 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    GetUploadPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active policy and deployment limits */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadPolicyView"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller lacks the current global resources.policy.manage permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The policy store or an applicable deployment constraint is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    SetUploadPolicy: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UploadPolicy"];
+            };
+        };
+        responses: {
+            /** @description Saved policy */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadPolicy"];
+                };
+            };
+            /** @description Invalid input or a limit outside the deployment ceiling */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller lacks the current global resources.policy.manage permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Current revision or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Configured resource limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The policy store or an applicable deployment constraint is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     GetCapabilities: {
         parameters: {
             query?: never;
@@ -4857,6 +5107,136 @@ export interface operations {
                 };
             };
             /** @description Dependency unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listUploadPurposeMappings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active policy and deployment limits */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadPurposeViewList"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller lacks the current global resources.policy.manage permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The policy store or an applicable deployment constraint is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    setUploadPurposeMapping: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                school_id: string;
+                access: "public" | "restricted";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UploadPurposeUpdate"];
+            };
+        };
+        responses: {
+            /** @description Saved policy */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadPurposeView"];
+                };
+            };
+            /** @description Invalid input or a limit outside the deployment ceiling */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller lacks the current global resources.policy.manage permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Current revision or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Configured resource limit exceeded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The policy store or an applicable deployment constraint is unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;

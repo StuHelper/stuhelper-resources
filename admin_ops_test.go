@@ -25,14 +25,14 @@ func TestManagedResourceStateFailedJobFiltersCoverageListAndCourseDirectoryTree(
 	// 1. Seed published, unlisted, and exhausted-publish-job resources.
 	pubItem := h.publish(t, h.draft(t, "adm-pub", "public"))
 	unlistItem := h.publish(t, h.draft(t, "adm-unlist", "public"))
-	unlistItem, err = h.s.SetState(h.ctx, manager, unlistItem.ID, "adm-unlist-op", r.StateChange{Revision: unlistItem.Revision, State: "unlisted", Reason: "整理下架"})
+	unlistItem, err = h.s.SetState(h.ctx, manager, unlistItem.ID, "adm-unlist-op", r.StateChange{Revision: unlistItem.Revision, State: "unlisted"})
 	must(t, err)
 
 	failedItem := h.draft(t, "adm-failed", "public")
 	failedItem, err = h.s.Submit(h.ctx, uploader, failedItem.ID, "adm-submit", r.Command{Revision: failedItem.Revision})
 	must(t, err)
 	h.drain(t)
-	failedItem, err = h.s.ApplyDecision(h.ctx, manager, failedItem.ID, "adm-approve", r.Decision{ID: "adm-dec", Revision: failedItem.Revision, VersionID: failedItem.Proposal.ID, Action: "approve"})
+	failedItem, err = h.s.ApplyDecision(h.ctx, manager, failedItem.ID, "adm-approve", r.AdminDecision{ID: "adm-dec", Revision: failedItem.Revision, VersionID: failedItem.Proposal.ID, Action: "approve"})
 	must(t, err)
 	h.files.fail = true
 	for i := 0; i < 3; i++ {

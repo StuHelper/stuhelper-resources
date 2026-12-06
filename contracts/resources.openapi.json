@@ -6,11 +6,157 @@
     "description": "Configurable resource taxonomy, reviewed publications, access grants and authorized packages. No provider identities or credentials. Send X-StuHelper-Resource-Files: 1 to include version attachments and the attachment limit in resource responses. Other clients receive the original first-file projection."
   },
   "paths": {
+    "/api/v1/resources/admin/policy": {
+      "get": {
+        "operationId": "GetUploadPolicy",
+        "summary": "Read the active global upload and download-package policy",
+        "responses": {
+          "200": {
+            "description": "Active policy and deployment limits",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadPolicyView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the current global resources.policy.manage permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The policy store or an applicable deployment constraint is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "SetUploadPolicy",
+        "summary": "Update the global upload and download-package policy",
+        "description": "Validates the current revision and deployment limits before committing the new revision and an automatic audit record. New operations use the new policy immediately.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadPolicy"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadPolicy"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input or a limit outside the deployment ceiling",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the current global resources.policy.manage permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The policy store or an applicable deployment constraint is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Current revision or idempotency conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Configured resource limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/resources/capabilities": {
       "get": {
         "operationId": "GetCapabilities",
         "summary": "GetCapabilities",
-        "description": "Returns the current original-upload license reference. With a managed legal source, the URL is pinned to the same version as the digest. An unavailable current license returns 503.",
+        "description": "Returns the active upload limits, effective download-package limits and original-upload license. The download-package limits use the stricter of the current Resources and Media limits. With a managed legal source, the URL is pinned to the same version as the digest. An unavailable policy or license returns 503.",
         "parameters": [],
         "responses": {
           "200": {
@@ -1578,6 +1724,7 @@
       "post": {
         "operationId": "ApplyDecision",
         "summary": "ApplyDecision",
+        "description": "Records a review decision for the current version and revision. The server records the actor, action, target and timestamp for audit.",
         "parameters": [
           {
             "name": "id",
@@ -1696,6 +1843,7 @@
       "post": {
         "operationId": "ChangeState",
         "summary": "ChangeState",
+        "description": "Changes resource availability at the current revision. The server records the actor, action, target and timestamp for audit.",
         "parameters": [
           {
             "name": "id",
@@ -2455,6 +2603,7 @@
       "post": {
         "operationId": "CreatePackage",
         "summary": "CreatePackage",
+        "description": "Admits a new package using the stricter current Resources and Media limits for deliverable files and bytes per part. Returns 413 if a deliverable file cannot fit or the number of parts would exceed the Resources limit. Unavailable admission limits return 503. An authorized replay uses the saved parts until they expire.",
         "parameters": [
           {
             "name": "Idempotency-Key",
@@ -5482,10 +5631,350 @@
           }
         }
       }
+    },
+    "/api/v1/resources/admin/upload-purposes": {
+      "get": {
+        "operationId": "listUploadPurposeMappings",
+        "summary": "List upload purpose settings",
+        "responses": {
+          "200": {
+            "description": "Active policy and deployment limits",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadPurposeViewList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the current global resources.policy.manage permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The policy store or an applicable deployment constraint is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "description": "Lists installed choices only for schools the viewer may manage with resources.upload-purpose.manage. Revision zero denotes the deployment default."
+      }
+    },
+    "/api/v1/resources/admin/upload-purposes/{school_id}/{access}": {
+      "put": {
+        "operationId": "setUploadPurposeMapping",
+        "summary": "Set upload purpose settings",
+        "description": "Selects a verified purpose for the school and visibility at the supplied revision. Uses school-scoped resources.upload-purpose.manage. Returns 409 for a stale revision or a changed request under the same idempotency key. Changes apply to newly admitted uploads.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "school_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$"
+            }
+          },
+          {
+            "name": "access",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "public",
+                "restricted"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadPurposeUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadPurposeView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input or a limit outside the deployment ceiling",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the current global resources.policy.manage permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The policy store or an applicable deployment constraint is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Current revision or idempotency conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Configured resource limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "UploadPolicy": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "allowed_types": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "minItems": 1,
+            "maxItems": 100,
+            "uniqueItems": true
+          },
+          "max_file_size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 1073741824
+          },
+          "max_package_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 4294967296
+          },
+          "max_package_files": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "max_package_parts": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "package_ttl_seconds": {
+            "type": "integer",
+            "minimum": 60,
+            "maximum": 3600
+          }
+        },
+        "required": [
+          "revision",
+          "allowed_types",
+          "max_file_size",
+          "max_package_bytes",
+          "max_package_files",
+          "max_package_parts",
+          "package_ttl_seconds"
+        ]
+      },
+      "UploadPolicyLimits": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "allowed_types": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "minItems": 1,
+            "maxItems": 100,
+            "uniqueItems": true
+          },
+          "max_file_size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 1073741824
+          },
+          "max_package_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 4294967296
+          },
+          "max_package_files": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "max_package_parts": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "allowed_types",
+          "max_file_size",
+          "max_package_bytes",
+          "max_package_files",
+          "max_package_parts"
+        ]
+      },
+      "UploadPolicyView": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "allowed_types": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "minItems": 1,
+            "maxItems": 100,
+            "uniqueItems": true
+          },
+          "max_file_size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 1073741824
+          },
+          "max_package_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 4294967296
+          },
+          "max_package_files": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "max_package_parts": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "package_ttl_seconds": {
+            "type": "integer",
+            "minimum": 60,
+            "maximum": 3600
+          },
+          "limits": {
+            "$ref": "#/components/schemas/UploadPolicyLimits"
+          }
+        },
+        "required": [
+          "revision",
+          "allowed_types",
+          "max_file_size",
+          "max_package_bytes",
+          "max_package_files",
+          "max_package_parts",
+          "package_ttl_seconds",
+          "limits"
+        ]
+      },
       "Problem": {
         "type": "object",
         "additionalProperties": false,
@@ -6284,18 +6773,13 @@
               "approve",
               "reject"
             ]
-          },
-          "reason": {
-            "type": "string",
-            "maxLength": 2000
           }
         },
         "required": [
           "id",
           "revision",
           "version_id",
-          "action",
-          "reason"
+          "action"
         ]
       },
       "StateChange": {
@@ -6315,16 +6799,11 @@
               "unlisted",
               "blocked"
             ]
-          },
-          "reason": {
-            "type": "string",
-            "maxLength": 2000
           }
         },
         "required": [
           "revision",
-          "state",
-          "reason"
+          "state"
         ]
       },
       "Request": {
@@ -6477,7 +6956,17 @@
           "subject_key": {
             "type": "string",
             "maxLength": 1100,
-            "description": "Stable issuer/subject key, visible only to grant administrators."
+            "description": "Opaque account reference for grant updates, provided only to grant administrators."
+          },
+          "subject_label": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "Current display name, when the granted user is visible in the caller's authorized scope."
+          },
+          "subject_short_id": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "Public short identifier, when the granted user is visible in the caller's authorized scope."
           }
         },
         "required": [
@@ -7208,6 +7697,94 @@
           "revision",
           "media_version_ids"
         ]
+      },
+      "UploadPurposeView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "school_id",
+          "access",
+          "purpose",
+          "revision",
+          "candidates"
+        ],
+        "properties": {
+          "school_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$"
+          },
+          "access": {
+            "type": "string",
+            "enum": [
+              "public",
+              "restricted"
+            ]
+          },
+          "purpose": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "candidates": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$"
+            }
+          }
+        }
+      },
+      "UploadPurposeUpdate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "purpose"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "purpose": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$"
+          }
+        }
+      },
+      "UploadPurposeViewList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "$ref": "#/components/schemas/UploadPurposeView"
+            }
+          }
+        }
       }
     },
     "securitySchemes": {

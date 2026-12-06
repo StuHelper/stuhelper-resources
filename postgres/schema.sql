@@ -8,6 +8,17 @@ INSERT INTO resources.list_cursor_key(key)
  VALUES (sha256(uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid())))
  ON CONFLICT (singleton) DO NOTHING;
 REVOKE ALL ON resources.list_cursor_key FROM PUBLIC;
+CREATE TABLE IF NOT EXISTS resources.upload_purpose_revisions (
+ school_id text NOT NULL,
+ access text NOT NULL CHECK (access IN ('public','restricted')),
+ revision bigint NOT NULL CHECK (revision BETWEEN 1 AND 9007199254740991),
+ data jsonb NOT NULL,
+ PRIMARY KEY (school_id,access,revision)
+);
+CREATE TABLE IF NOT EXISTS resources.upload_policy_revisions (
+ revision bigint PRIMARY KEY CHECK (revision BETWEEN 1 AND 9007199254740991),
+ data jsonb NOT NULL
+);
 CREATE TABLE IF NOT EXISTS resources.categories (id text PRIMARY KEY, revision bigint NOT NULL, enabled boolean NOT NULL, data jsonb NOT NULL);
 CREATE TABLE IF NOT EXISTS resources.category_revisions (id text NOT NULL, revision bigint NOT NULL, data jsonb NOT NULL, PRIMARY KEY(id,revision));
 CREATE TABLE IF NOT EXISTS resources.records (id text PRIMARY KEY, owner_key text NOT NULL, school_id text NOT NULL, state text NOT NULL, active_id text NOT NULL, proposal_id text NOT NULL, data jsonb NOT NULL, query_changed_at timestamptz NOT NULL DEFAULT now());

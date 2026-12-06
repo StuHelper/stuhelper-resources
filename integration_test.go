@@ -47,13 +47,13 @@ func (a *authority) Check(_ context.Context, p resources.Principal, action, scop
 	if a.deny[action] || a.deny[p.Key()+":"+action] {
 		return resources.ErrDenied
 	}
-	if action == "taxonomy.manage" || action == "coverage.manage" {
+	if action == "taxonomy.manage" || action == "coverage.manage" || action == "policy.manage" {
 		if p == global {
 			return nil
 		}
 		return resources.ErrDenied
 	}
-	if action == "manage" || action == "grants.manage" || action == "directories.manage" || action == "moderation.execute" || action == "moderation.inspect" {
+	if action == "manage" || action == "grants.manage" || action == "upload-purpose.manage" || action == "directories.manage" || action == "moderation.execute" || action == "moderation.inspect" {
 		if (p == manager || p == global) && scope == "school" {
 			return nil
 		}
@@ -250,7 +250,7 @@ func newFixture(t *testing.T) *fixture {
 	must(t, e)
 	_, e = admin.Exec(fmt.Sprintf(`CREATE ROLE %s LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
  GRANT USAGE ON SCHEMA resources TO %s; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA resources TO %s;
- REVOKE UPDATE,DELETE ON resources.audit,resources.replays,resources.category_revisions,resources.inbox FROM %[4]s;
+ REVOKE UPDATE,DELETE ON resources.audit,resources.replays,resources.category_revisions,resources.inbox,resources.upload_policy_revisions,resources.upload_purpose_revisions FROM %[4]s;
  REVOKE INSERT,UPDATE,DELETE ON resources.list_cursor_key FROM %[4]s;
  REVOKE ALL ON SCHEMA public FROM PUBLIC; CREATE SCHEMA foreign_module; CREATE TABLE foreign_module.private (id text); REVOKE ALL ON SCHEMA foreign_module FROM PUBLIC;`, role, role, role, role))
 	must(t, e)
@@ -315,7 +315,7 @@ func (h *fixture) publish(t *testing.T, r resources.Resource) resources.Resource
 	r, e := h.s.Submit(h.ctx, uploader, r.ID, fmt.Sprintf("submit-%d", r.Revision), resources.Command{Revision: r.Revision})
 	must(t, e)
 	h.drain(t)
-	r, e = h.s.ApplyDecision(h.ctx, manager, r.ID, fmt.Sprintf("approve-%d", r.Revision), resources.Decision{ID: fmt.Sprintf("decision-%d", r.Revision), Revision: r.Revision, VersionID: r.Proposal.ID, Action: "approve"})
+	r, e = h.s.ApplyDecision(h.ctx, manager, r.ID, fmt.Sprintf("approve-%d", r.Revision), resources.AdminDecision{ID: fmt.Sprintf("decision-%d", r.Revision), Revision: r.Revision, VersionID: r.Proposal.ID, Action: "approve"})
 	must(t, e)
 	h.drain(t)
 	r, e = h.s.Get(h.ctx, uploader, r.ID)
@@ -387,7 +387,7 @@ func TestPublicationContinuityAndStaleReview(t *testing.T) {
 	meta.Title = "重新更正"
 	r, e = h.s.UpdateDraft(h.ctx, uploader, r.ID, "amend-pending", resources.DraftWrite{Revision: r.Revision, Metadata: meta})
 	must(t, e)
-	if _, e = h.s.ApplyDecision(h.ctx, manager, r.ID, "stale-review", resources.Decision{ID: "old", Revision: staleRev, VersionID: staleID, Action: "approve"}); !errors.Is(e, resources.ErrConflict) {
+	if _, e = h.s.ApplyDecision(h.ctx, manager, r.ID, "stale-review", resources.AdminDecision{ID: "old", Revision: staleRev, VersionID: staleID, Action: "approve"}); !errors.Is(e, resources.ErrConflict) {
 		t.Fatal(e)
 	}
 	r = h.publish(t, r)
@@ -424,7 +424,7 @@ func TestIndependentRightsCampusRevocationAndUnlisting(t *testing.T) {
 	must(t, e)
 	_, e = h.s.PutGrant(h.ctx, manager, r.ID, "manual", "revoke", resources.GrantWrite{Revision: grant.Revision, SubjectKey: reader.Key(), Revoked: true})
 	must(t, e)
-	r, e = h.s.SetState(h.ctx, manager, r.ID, "unlist", resources.StateChange{Revision: r.Revision, State: "unlisted", Reason: "内容整理"})
+	r, e = h.s.SetState(h.ctx, manager, r.ID, "unlist", resources.StateChange{Revision: r.Revision, State: "unlisted"})
 	must(t, e)
 	_, e = h.s.Download(h.ctx, reader, r.ID, &output)
 	must(t, e)
@@ -433,7 +433,7 @@ func TestIndependentRightsCampusRevocationAndUnlisting(t *testing.T) {
 		t.Fatal(e)
 	}
 
-	_, e = h.s.SetState(h.ctx, manager, r.ID, "block", resources.StateChange{Revision: r.Revision, State: "blocked", Reason: "安全问题"})
+	_, e = h.s.SetState(h.ctx, manager, r.ID, "block", resources.StateChange{Revision: r.Revision, State: "blocked"})
 	must(t, e)
 	if _, e = h.s.Download(h.ctx, reader, r.ID, &output); !errors.Is(e, resources.ErrDenied) {
 		t.Fatal(e)
@@ -603,7 +603,7 @@ func TestAmbiguousPublicationRecoveryAndRetryBudget(t *testing.T) {
 	r, e := h.s.Submit(h.ctx, uploader, r.ID, "submit", resources.Command{Revision: r.Revision})
 	must(t, e)
 	h.drain(t)
-	r, e = h.s.ApplyDecision(h.ctx, manager, r.ID, "approve", resources.Decision{ID: "approval", Revision: r.Revision, VersionID: r.Proposal.ID, Action: "approve"})
+	r, e = h.s.ApplyDecision(h.ctx, manager, r.ID, "approve", resources.AdminDecision{ID: "approval", Revision: r.Revision, VersionID: r.Proposal.ID, Action: "approve"})
 	must(t, e)
 	h.files.fail = true
 	for n := 0; n < 3; n++ {
@@ -630,7 +630,7 @@ func TestAmbiguousPublicationRecoveryAndRetryBudget(t *testing.T) {
 }
 func TestDatabaseIsolationAndAtomicAudit(t *testing.T) {
 	h := newFixture(t)
-	for _, query := range []string{`SELECT * FROM foreign_module.private`, `CREATE TABLE resources.forbidden(id text)`, `UPDATE resources.audit SET data='{}'`, `DELETE FROM resources.replays`, `UPDATE resources.category_revisions SET data='{}'`} {
+	for _, query := range []string{`SELECT * FROM foreign_module.private`, `CREATE TABLE resources.forbidden(id text)`, `UPDATE resources.audit SET data='{}'`, `DELETE FROM resources.replays`, `UPDATE resources.category_revisions SET data='{}'`, `DELETE FROM resources.upload_policy_revisions`, `DELETE FROM resources.upload_purpose_revisions`} {
 		if _, e := h.db.Exec(query); e == nil {
 			t.Fatalf("runtime escaped privileges: %s", query)
 		}
@@ -653,7 +653,7 @@ func TestTaxonomyChangeDuringPreparationCanBeCorrected(t *testing.T) {
 	r, e := h.s.Submit(h.ctx, uploader, r.ID, "submit", resources.Command{Revision: r.Revision})
 	must(t, e)
 	h.drain(t)
-	r, e = h.s.ApplyDecision(h.ctx, manager, r.ID, "approve", resources.Decision{ID: "approval", Revision: r.Revision, VersionID: r.Proposal.ID, Action: "approve"})
+	r, e = h.s.ApplyDecision(h.ctx, manager, r.ID, "approve", resources.AdminDecision{ID: "approval", Revision: r.Revision, VersionID: r.Proposal.ID, Action: "approve"})
 	must(t, e)
 	cats, e := h.s.Categories(h.ctx, 25, "", true)
 	must(t, e)

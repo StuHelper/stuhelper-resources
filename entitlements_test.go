@@ -130,7 +130,7 @@ func TestEntitlementRejectedAtomicInboxAndValidation(t *testing.T) {
 	h := newFixture(t)
 	for _, state := range []string{"unlisted", "blocked"} {
 		item := h.publish(t, h.draft(t, state, "restricted"))
-		_, e := h.s.SetState(h.ctx, manager, item.ID, state, r.StateChange{Revision: item.Revision, State: state, Reason: "fixture"})
+		_, e := h.s.SetState(h.ctx, manager, item.ID, state, r.StateChange{Revision: item.Revision, State: state})
 		must(t, e)
 		h.purchase(t, item.ID, state, 1, false)
 		d, e := h.s.UnlockEligibility(h.ctx, reader, item.ID)
@@ -400,9 +400,9 @@ func TestOwnEntitledResourceListRetainsUnlistedPurchasesAndHonorsRevocation(t *t
 	}
 
 	// Ordinary unlisting retains purchased item in /me/entitlements (while hiding from public list), and excludes grant-only item.
-	rPurchased, err = h.s.SetState(h.ctx, manager, rPurchased.ID, "unlist-purchased", r.StateChange{Revision: rPurchased.Revision, State: "unlisted", Reason: "归档下架"})
+	rPurchased, err = h.s.SetState(h.ctx, manager, rPurchased.ID, "unlist-purchased", r.StateChange{Revision: rPurchased.Revision, State: "unlisted"})
 	must(t, err)
-	_, err = h.s.SetState(h.ctx, manager, rGranted.ID, "unlist-granted", r.StateChange{Revision: rGranted.Revision, State: "unlisted", Reason: "归档下架"})
+	_, err = h.s.SetState(h.ctx, manager, rGranted.ID, "unlist-granted", r.StateChange{Revision: rGranted.Revision, State: "unlisted"})
 	must(t, err)
 
 	publicPage, err := h.s.List(h.ctx, reader, r.Filter{SchoolID: "school", Limit: 10}, false, false)
@@ -437,7 +437,7 @@ func TestOwnEntitledResourceListRetainsUnlistedPurchasesAndHonorsRevocation(t *t
 	h.auth.set("discover", false)
 
 	// Refunding purchase or blocking resource or expiring grant excludes items.
-	_, err = h.s.SetState(h.ctx, manager, rPurchased.ID, "block-purchased", r.StateChange{Revision: rPurchased.Revision, State: "blocked", Reason: "安全问题"})
+	_, err = h.s.SetState(h.ctx, manager, rPurchased.ID, "block-purchased", r.StateChange{Revision: rPurchased.Revision, State: "blocked"})
 	must(t, err)
 	afterBlock, err := h.s.ListEntitled(h.ctx, reader, r.Filter{Limit: 10})
 	if err != nil || afterBlock.Total != 0 || len(afterBlock.Items) != 0 {
@@ -447,7 +447,7 @@ func TestOwnEntitledResourceListRetainsUnlistedPurchasesAndHonorsRevocation(t *t
 	// Restore rGranted to published, verify grant expiry removes it.
 	rGrantedCurr, err := h.s.Get(h.ctx, manager, rGranted.ID)
 	must(t, err)
-	_, err = h.s.SetState(h.ctx, manager, rGranted.ID, "republish-granted", r.StateChange{Revision: rGrantedCurr.Revision, State: "published", Reason: "恢复上架"})
+	_, err = h.s.SetState(h.ctx, manager, rGranted.ID, "republish-granted", r.StateChange{Revision: rGrantedCurr.Revision, State: "published"})
 	must(t, err)
 	withGrant, err := h.s.ListEntitled(h.ctx, reader, r.Filter{Limit: 10})
 	if err != nil || withGrant.Total != 1 || withGrant.Items[0].ID != rGranted.ID {

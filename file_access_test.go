@@ -273,7 +273,7 @@ func TestDownloadPinsResponseToAuthorizedVersion(t *testing.T) {
 		d, err = h.s.Submit(h.ctx, uploader, d.ID, "submit-replacement", r.Command{Revision: d.Revision})
 		must(t, err)
 		h.drain(t)
-		_, err = h.s.ApplyDecision(h.ctx, manager, d.ID, "accept-replacement", r.Decision{ID: "decision-replacement", Revision: d.Revision, VersionID: d.Proposal.ID, Action: "approve"})
+		_, err = h.s.ApplyDecision(h.ctx, manager, d.ID, "accept-replacement", r.AdminDecision{ID: "decision-replacement", Revision: d.Revision, VersionID: d.Proposal.ID, Action: "approve"})
 		must(t, err)
 		auth := &publishDuringDownload{authority: h.auth, publish: func() {
 			ran, err := h.s.ProcessOne(h.ctx, "switch-version")

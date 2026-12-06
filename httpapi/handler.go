@@ -136,6 +136,29 @@ func New(s *resources.Service, auth Authenticator) (http.Handler, error) {
 	h.mount(m, "GET /api/v1/resources/me/references", func(_ http.ResponseWriter, r *http.Request, p resources.Principal) (any, error) {
 		return s.MyReferences(r.Context(), p, strings.Split(r.URL.Query().Get("ids"), ","))
 	})
+	h.mount(m, "GET /api/v1/resources/admin/policy", func(_ http.ResponseWriter, r *http.Request, p resources.Principal) (any, error) {
+		return s.GetUploadPolicy(r.Context(), p)
+	})
+	write[resources.UploadPolicy](h, m, "PUT /api/v1/resources/admin/policy", func(r *http.Request, p resources.Principal, in resources.UploadPolicy) (any, error) {
+		return s.SetUploadPolicy(r.Context(), p, key(r), in)
+	})
+	h.mount(m, "GET /api/v1/resources/admin/upload-purposes", func(_ http.ResponseWriter, r *http.Request, p resources.Principal) (any, error) {
+		if r.URL.RawQuery != "" {
+			return nil, resources.ErrInput
+		}
+		return s.ListUploadPurposes(r.Context(), p)
+	})
+	type uploadPurposeBody struct {
+		Purpose  string `json:"purpose"`
+		Revision *int64 `json:"revision"`
+	}
+	write[uploadPurposeBody](h, m, "PUT /api/v1/resources/admin/upload-purposes/{school_id}/{access}", func(r *http.Request, p resources.Principal, in uploadPurposeBody) (any, error) {
+		if in.Revision == nil || r.URL.RawQuery != "" {
+			return nil, resources.ErrInput
+		}
+		return s.SetUploadPurpose(r.Context(), p, r.PathValue("school_id"), r.PathValue("access"), key(r),
+			resources.UploadPurposeUpdate{Purpose: in.Purpose, Revision: *in.Revision})
+	})
 	h.mount(m, "GET /api/v1/resources/capabilities", func(_ http.ResponseWriter, r *http.Request, _ resources.Principal) (any, error) {
 		return s.CurrentCapabilities(r.Context())
 	})
@@ -219,7 +242,7 @@ func New(s *resources.Service, auth Authenticator) (http.Handler, error) {
 	write[resources.Command](h, m, "POST /api/v1/resources/items/{id}/retry", func(r *http.Request, p resources.Principal, in resources.Command) (any, error) {
 		return s.RetryPending(r.Context(), p, r.PathValue("id"), key(r), in)
 	})
-	write[resources.Decision](h, m, "POST /api/v1/resources/items/{id}/decisions", func(r *http.Request, p resources.Principal, in resources.Decision) (any, error) {
+	write[resources.AdminDecision](h, m, "POST /api/v1/resources/items/{id}/decisions", func(r *http.Request, p resources.Principal, in resources.AdminDecision) (any, error) {
 		return s.ApplyDecision(r.Context(), p, r.PathValue("id"), key(r), in)
 	})
 	write[resources.StateChange](h, m, "POST /api/v1/resources/items/{id}/state", func(r *http.Request, p resources.Principal, in resources.StateChange) (any, error) {

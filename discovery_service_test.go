@@ -72,7 +72,7 @@ func TestDiscoveryPublicationProposalUnlistingDeletionAndPermissions(t *testing.
 		}
 	}
 	for _, state := range []string{"unlisted", "published", "blocked", "published"} {
-		item, e = h.s.SetState(h.ctx, manager, item.ID, fmt.Sprintf("state-%s-%d", state, item.Revision), r.StateChange{Revision: item.Revision, State: state, Reason: "reviewed"})
+		item, e = h.s.SetState(h.ctx, manager, item.ID, fmt.Sprintf("state-%s-%d", state, item.Revision), r.StateChange{Revision: item.Revision, State: state})
 		must(t, e)
 		docs, e = h.s.DiscoveryCurrent(h.ctx, reader, []string{item.ID})
 		must(t, e)
@@ -155,7 +155,7 @@ func TestDiscoveryRechecksPublicationAfterExternalAuthorization(t *testing.T) {
 	item := h.publish(t, h.draft(t, "current-race", "public"))
 	deps := r.Dependencies{Catalog: h.catalog, Files: h.files, Moderation: h.moderation}
 	deps.Authority = discoveryAuthority{func(ctx context.Context, p r.Principal, action, school string) error {
-		_, e := h.s.SetState(ctx, manager, item.ID, "unlist-during-auth", r.StateChange{Revision: item.Revision, State: "unlisted", Reason: "reviewed"})
+		_, e := h.s.SetState(ctx, manager, item.ID, "unlist-during-auth", r.StateChange{Revision: item.Revision, State: "unlisted"})
 		return e
 	}}
 	source, e := r.New(h.repo, deps, h.cfg)

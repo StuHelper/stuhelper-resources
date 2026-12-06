@@ -139,7 +139,7 @@ func TestTermsRotationRequiresCurrentOriginalConsentForDraftSubmission(t *testin
 
 	// A review started before the change still uses the original consent.
 	h.drain(t)
-	_, err = h.s.ApplyDecision(h.ctx, manager, submitted.ID, "approve", r.Decision{ID: "approve-old", Revision: submitted.Revision, VersionID: submitted.Proposal.ID, Action: "approve"})
+	_, err = h.s.ApplyDecision(h.ctx, manager, submitted.ID, "approve", r.AdminDecision{ID: "approve-old", Revision: submitted.Revision, VersionID: submitted.Proposal.ID, Action: "approve"})
 	must(t, err)
 	h.drain(t)
 	published, err := h.s.Get(h.ctx, uploader, submitted.ID)
@@ -162,7 +162,7 @@ func TestTermsRotationRequiresCurrentOriginalConsentForDraftSubmission(t *testin
 	}
 }
 
-func TestDraftOneStepSubmitRejectionReasonWithdrawAndDelete(t *testing.T) {
+func TestDraftOneStepSubmitRejectWithdrawAndDelete(t *testing.T) {
 	h := newFixture(t)
 	handler, err := httpapi.New(h.s, authenticator{})
 	must(t, err)
@@ -239,7 +239,7 @@ func TestDraftOneStepSubmitRejectionReasonWithdrawAndDelete(t *testing.T) {
 	if withdrawResp.StatusCode() != 200 || withdrawResp.JSON200 == nil || withdrawResp.JSON200.Proposal == nil || withdrawResp.JSON200.Proposal.State != sdk.VersionState("draft") || withdrawResp.JSON200.Proposal.File == nil {
 		t.Fatalf("withdraw failed: status=%d body=%s", withdrawResp.StatusCode(), withdrawResp.Body)
 	}
-	if _, err := h.s.ApplyDecision(h.ctx, manager, itemID, "late-approve", r.Decision{ID: "dec-stale", Revision: staleRevision, VersionID: staleVersionID, Action: "approve"}); !errors.Is(err, r.ErrConflict) {
+	if _, err := h.s.ApplyDecision(h.ctx, manager, itemID, "late-approve", r.AdminDecision{ID: "dec-stale", Revision: staleRevision, VersionID: staleVersionID, Action: "approve"}); !errors.Is(err, r.ErrConflict) {
 		t.Fatalf("stale review accepted after withdraw: %v", err)
 	}
 	h.drain(t)
@@ -254,7 +254,7 @@ func TestDraftOneStepSubmitRejectionReasonWithdrawAndDelete(t *testing.T) {
 		}
 	}
 
-	// Re-submit via one-step UpdateDraft, then reject with reason containing control char -> sanitized reason visible to owner, hidden once published.
+	// Re-submit via one-step UpdateDraft, then reject the current proposal.
 	updated, err := h.s.UpdateDraft(h.ctx, uploader, itemID, "resubmit-update", r.DraftWrite{
 		Revision: withdrawResp.JSON200.Revision,
 		Metadata: meta,
@@ -265,21 +265,20 @@ func TestDraftOneStepSubmitRejectionReasonWithdrawAndDelete(t *testing.T) {
 		t.Fatalf("one-step update submit failed: %+v", updated)
 	}
 	h.drain(t)
-	rejected, err := h.s.ApplyDecision(h.ctx, manager, itemID, "reject-1", r.Decision{
+	rejected, err := h.s.ApplyDecision(h.ctx, manager, itemID, "reject-1", r.AdminDecision{
 		ID:        "dec-reject-1",
 		Revision:  updated.Revision,
 		VersionID: updated.Proposal.ID,
 		Action:    "reject",
-		Reason:    "分类选错\x07，请改为讲义分类",
 	})
 	must(t, err)
-	if rejected.Proposal == nil || rejected.Proposal.State != "rejected" || rejected.Proposal.DecisionReason != "分类选错，请改为讲义分类" {
-		t.Fatalf("decision_reason missing or unsanitized: %+v", rejected.Proposal)
+	if rejected.Proposal == nil || rejected.Proposal.State != "rejected" || rejected.Proposal.DecisionReason != "" {
+		t.Fatalf("unexpected rejected proposal: %+v", rejected.Proposal)
 	}
 	ownFetched, err := h.s.Get(h.ctx, uploader, itemID)
 	must(t, err)
-	if ownFetched.Proposal == nil || ownFetched.Proposal.DecisionReason != "分类选错，请改为讲义分类" {
-		t.Fatalf("owner could not read rejection reason: %+v", ownFetched.Proposal)
+	if ownFetched.Proposal == nil || ownFetched.Proposal.State != "rejected" || ownFetched.Proposal.DecisionReason != "" {
+		t.Fatalf("owner could not read the rejection: %+v", ownFetched.Proposal)
 	}
 
 	// Delete the never-published rejected draft via SDK, verify idempotent replay, conflict on changed revision, 404 on new key, and summary count update.

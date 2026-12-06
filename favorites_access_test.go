@@ -27,7 +27,7 @@ func TestVisibleResourceIDsFollowCurrentDiscoveryAndSchool(t *testing.T) {
 	h.auth.set(reader.Key()+":discover", false)
 
 	_, err := h.s.SetState(h.ctx, manager, item.ID, "unlist-favorite", r.StateChange{
-		Revision: item.Revision, State: "unlisted", Reason: "Review requested",
+		Revision: item.Revision, State: "unlisted",
 	})
 	must(t, err)
 	assertVisible(reader, "school")
