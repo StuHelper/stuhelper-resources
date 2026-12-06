@@ -256,7 +256,7 @@ func TestDiscoverySnapshotStableVersionsTombstonesAndSchema(t *testing.T) {
 	if fresh.Items[2].Visible || fresh.Items[2].Title != "" || fresh.Items[2].CourseID != "" || len(fresh.Items[2].TeacherIDs) != 0 || fresh.Items[2].Revision != 2+1 {
 		t.Fatal(fresh.Items[2])
 	}
-	// The checked-in schema is the search 9e791c6 source contract, not a struct mirror.
+	// The checked-in schema is the services/search 27fef1d source contract, not a struct mirror.
 	raw, e := os.ReadFile("contracts/discovery-event.schema.json")
 	if e != nil {
 		t.Fatal(e)
