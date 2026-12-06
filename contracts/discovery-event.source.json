@@ -1,8 +1,8 @@
 {
   "provider": "search",
   "interface": "discovery.v1",
-  "repository": "https://github.com/StuHelper/stuhelper-search",
-  "source_commit": "9e791c6d078e10abdcf5ee3652bc980997b0560d",
-  "path": "contracts/discovery-event.schema.json",
-  "sha256": "d85787b74b4b660b008cc21793928e4b4c84ee59022a2ed0b0999477501f5ece"
+  "repository": "https://github.com/StuHelper/stuhelper-services",
+  "source_commit": "27fef1d9e7cd80e44b5441b0ed9d0129e2ae7c1c",
+  "path": "search/contracts/discovery-event.schema.json",
+  "sha256": "1f4af4d900617bd725dec17413f3292cc2c1dbdd7a19c8455592e63dbe027757"
 }
