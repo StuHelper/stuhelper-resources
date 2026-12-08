@@ -92,7 +92,7 @@ func TestHTTPContractSDKAndUnknownInput(t *testing.T) {
 	client, e := sdk.NewClientWithResponses(server.URL)
 	must(t, e)
 	r := h.publish(t, h.draft(t, "http", "public"))
-	got, e := client.GetResourceWithResponse(h.ctx, r.ID, func(_ context.Context, r *http.Request) error {
+	got, e := client.GetResourceWithResponse(h.ctx, r.ID, nil, func(_ context.Context, r *http.Request) error {
 		r.Header.Set("Authorization", "Bearer reader")
 		return nil
 	})

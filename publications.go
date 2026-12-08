@@ -121,7 +121,11 @@ func (s *Service) inspectDraftFile(ctx context.Context, p Principal, schoolID, m
 }
 
 func (s *Service) validateDraft(ctx context.Context, m Metadata) error {
-	if e := validateMetadata(m); e != nil {
+	maxTags, err := s.maxTagsPerItem(ctx)
+	if err != nil {
+		return err
+	}
+	if e := validateMetadataWithTagLimit(m, maxTags); e != nil {
 		return e
 	}
 	work, cancel := context.WithTimeout(ctx, s.cfg.OperationTimeout)
@@ -684,6 +688,13 @@ func (s *Service) Submit(ctx context.Context, p Principal, id, key string, in Co
 	if err := s.checkReviewPolicy(ctx, proposal.Version.Metadata); err != nil {
 		return out, err
 	}
+	maxTags, err := s.maxTagsPerItem(ctx)
+	if err != nil {
+		return out, err
+	}
+	if len(proposal.Version.Metadata.Tags) > maxTags {
+		return out, ErrInput
+	}
 	returnOut := func(tx Transaction) (any, error) {
 		if e := checkTxOwnerActive(tx, p); e != nil {
 			return nil, e
@@ -715,6 +726,9 @@ func (s *Service) Submit(ctx context.Context, p Principal, id, key string, in Co
 		}
 		if _, e = currentCategory(tx, v.Version.Metadata); e != nil {
 			return nil, e
+		}
+		if len(v.Version.Metadata.Tags) > maxTags {
+			return nil, ErrInput
 		}
 		if e = validateDirectory(tx, v.Version.Metadata); e != nil {
 			return nil, e

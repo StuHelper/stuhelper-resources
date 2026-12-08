@@ -12,6 +12,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/StuHelper/stuhelper-platform/policy"
 )
 
 var (
@@ -495,6 +497,7 @@ type Dependencies struct {
 	Files         Files
 	Moderation    Moderation
 	TermsSource   TermsSource
+	Policies      *policy.Store
 }
 type Config struct {
 	UploadPolicyLimits                                                                      UploadPolicyLimits

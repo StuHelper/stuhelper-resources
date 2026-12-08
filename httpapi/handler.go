@@ -3,9 +3,12 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/StuHelper/stuhelper-platform/transport"
 	resources "github.com/StuHelper/stuhelper-resources"
 	"github.com/StuHelper/stuhelper-resources/contracts"
 	"github.com/getkin/kin-openapi/openapi3"
@@ -434,6 +437,8 @@ func (h *handler) mountWithMode(m *http.ServeMux, path string, streaming bool, r
 			failure(w, reqID, resources.ErrInput)
 			return
 		}
+		var authScope string
+		r = r.WithContext(resources.WithAuthorizedScope(r.Context(), &authScope))
 		out, e := run(w, r, p)
 		if e != nil {
 			failure(w, reqID, e)
@@ -455,9 +460,59 @@ func (h *handler) mountWithMode(m *http.ServeMux, path string, streaming bool, r
 			if len(codes) > 0 {
 				status = codes[0]
 			}
+			if status == http.StatusOK && conditionalCacheable(path, out) {
+				encoded, err := json.Marshal(out)
+				if err != nil {
+					failure(w, reqID, resources.ErrUnavailable)
+					return
+				}
+				sum := sha256.Sum256(encoded)
+				w.Header().Add("Vary", "X-StuHelper-Resource-Files")
+				transport.RespondConditionalJSON(w, r, transport.ConditionalOptions{
+					ScopeVary:    path + ":" + p.Key() + ":" + authScope + ":" + r.Header.Get("X-StuHelper-Resource-Files") + ":" + r.URL.Path + ":" + r.URL.RawQuery,
+					ETagRevision: hex.EncodeToString(sum[:16]),
+					Public:       false,
+					ComputeBody:  func() (any, error) { return out, nil },
+				})
+				return
+			}
 			writeJSON(w, status, out)
 		}
 	})
+}
+
+func publicPublishedResource(item resources.Resource) bool {
+	return item.State == "published" && item.Proposal == nil && item.OperationState == "" && item.OperationErrorCode == "" && !item.Owned
+}
+
+func conditionalCacheable(pattern string, out any) bool {
+	switch pattern {
+	case "GET /api/v1/resources/directories",
+		"GET /api/v1/resources/categories",
+		"GET /api/v1/resources/counts":
+		return true
+	case "GET /api/v1/resources":
+		page, ok := out.(resources.Page)
+		if !ok {
+			return false
+		}
+		// Any page carrying unpublished/author proposals or admin operation state stays no-store.
+		for _, item := range page.Items {
+			if item.State != "published" || item.Proposal != nil || item.OperationState != "" || item.OperationErrorCode != "" {
+				return false
+			}
+		}
+		return true
+	case "GET /api/v1/resources/items/{id}":
+		item, ok := out.(resources.Resource)
+		if !ok {
+			return false
+		}
+		// Keep author drafts/proposals, owner views, and admin operation views strictly no-store.
+		return publicPublishedResource(item)
+	default:
+		return false
+	}
 }
 
 func legacyFileView(out any) any {
@@ -737,9 +792,9 @@ func (h *handler) file(w http.ResponseWriter, r *http.Request, p resources.Princ
 		}
 		br, satisfiable := parseByteRange(r.Header.Get("Range"), r.Header.Get("If-Range"), etag, meta.Size)
 		if !satisfiable {
+			w.Header().Del("ETag")
 			w.Header().Set("Content-Range", "bytes */"+strconv.FormatInt(meta.Size, 10))
 			w.Header().Set("Accept-Ranges", "bytes")
-			w.Header().Set("ETag", etag)
 			writeJSON(w, http.StatusRequestedRangeNotSatisfiable, map[string]any{"code": resources.ErrInput.Error()})
 			return nil, nil
 		}

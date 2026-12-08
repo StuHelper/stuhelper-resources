@@ -191,6 +191,13 @@ func (s *Service) saveFileSet(ctx context.Context, tx Transaction, p Principal, 
 		return ownerView(tx, record, p)
 	}
 	if in.Submit {
+		maxTags, err := s.maxTagsPerItem(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if len(metadata.Tags) > maxTags {
+			return nil, ErrInput
+		}
 		if _, err = currentCategory(tx, metadata); err != nil {
 			return nil, err
 		}
