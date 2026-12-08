@@ -6,12 +6,15 @@ import (
 	"errors"
 	"slices"
 	"time"
+
+	"github.com/StuHelper/stuhelper-platform/policy"
 )
 
 type Service struct {
 	repo           Repository
 	deps           Dependencies
 	cfg            Config
+	policies       *policy.Store
 	now            func() time.Time
 	uploadPurposes map[uploadPurposeKey][]string
 }
@@ -37,7 +40,7 @@ func New(repo Repository, deps Dependencies, cfg Config) (*Service, error) {
 	if deps.TermsSource != nil {
 		cfg.Terms = Terms{}
 	}
-	return &Service{repo: repo, deps: deps, cfg: cfg, uploadPurposes: purposes, now: func() time.Time { return clock().UTC() }}, nil
+	return &Service{repo: repo, deps: deps, cfg: cfg, policies: deps.Policies, uploadPurposes: purposes, now: func() time.Time { return clock().UTC() }}, nil
 }
 
 // OperationTimeout bounds stream preflight and a single stalled transfer operation.
@@ -109,6 +112,18 @@ func (s *Service) OperationalStats(ctx context.Context) (OperationalStats, error
 	}
 	return stats, nil
 }
+
+type authorizedScopeContextKey struct{}
+
+// WithAuthorizedScope attaches an output slot that receives the authorized
+// school/scope checked during a read operation.
+func WithAuthorizedScope(ctx context.Context, out *string) context.Context {
+	if out == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, authorizedScopeContextKey{}, out)
+}
+
 func (s *Service) auth(ctx context.Context, p Principal, action, scope string) error {
 	if !p.Valid() && action != "discover" {
 		return ErrUnauthenticated
@@ -123,7 +138,13 @@ func (s *Service) auth(ctx context.Context, p Principal, action, scope string) e
 		}
 		return &AccessFailure{Reason: detail.Reason, Missing: append([]string{}, detail.Missing...), Unavailable: append([]string{}, detail.Unavailable...), RuleVersion: detail.RuleVersion}
 	}
-	if err == nil || errors.Is(err, ErrDenied) || errors.Is(err, ErrUnauthenticated) {
+	if err == nil {
+		if slot, ok := ctx.Value(authorizedScopeContextKey{}).(*string); ok && slot != nil && scope != "" && *slot == "" {
+			*slot = scope
+		}
+		return nil
+	}
+	if errors.Is(err, ErrDenied) || errors.Is(err, ErrUnauthenticated) {
 		return err
 	}
 	return ErrUnavailable

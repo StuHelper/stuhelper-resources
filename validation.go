@@ -190,7 +190,11 @@ func ValidateAttributes(c Category, values map[string]Value, filter bool) error 
 	return nil
 }
 func validateMetadata(m Metadata) error {
-	if strings.TrimSpace(m.Title) == "" || !text(m.Title, 200) || !text(m.Description, 8000) || len(m.Tags) > 20 || !validID(m.CategoryID) || m.CategoryRevision < 1 || !optionalID(m.DirectoryID) || !slices.Contains([]string{"public", "restricted"}, m.Access) {
+	return validateMetadataWithTagLimit(m, defaultMaxTagsPerItem)
+}
+
+func validateMetadataWithTagLimit(m Metadata, maxTags int) error {
+	if strings.TrimSpace(m.Title) == "" || !text(m.Title, 200) || !text(m.Description, 8000) || len(m.Tags) > maxTags || !validID(m.CategoryID) || m.CategoryRevision < 1 || !optionalID(m.DirectoryID) || !slices.Contains([]string{"public", "restricted"}, m.Access) {
 		return ErrInput
 	}
 	seen := map[string]bool{}

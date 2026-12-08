@@ -391,9 +391,21 @@ func (s *Service) directoryResources(ctx context.Context, p Principal, id string
 	return ids, root.SchoolID, err
 }
 func (s *Service) packageAdmissionLimits(ctx context.Context, policy UploadPolicy) (int, int64, error) {
+	maxFiles, maxBytes := policy.MaxPackageFiles, policy.MaxPackageBytes
+	if s.policies != nil {
+		pFiles, pBytes, err := s.bundlePolicyLimits(ctx)
+		if err != nil {
+			return 0, 0, err
+		}
+		// Unified dynamic policy is authoritative for business bundle quotas,
+		// clamped only by deployment hard ceilings and live Media hard ceilings.
+		ceilings := s.cfg.policyCeilings()
+		maxFiles = min(pFiles, ceilings.MaxPackageFiles)
+		maxBytes = min(pBytes, ceilings.MaxPackageBytes)
+	}
 	source, ok := s.deps.Files.(ArchiveAdmissionPolicy)
 	if !ok {
-		return policy.MaxPackageFiles, policy.MaxPackageBytes, nil
+		return maxFiles, maxBytes, nil
 	}
 	work, cancel := context.WithTimeout(ctx, s.cfg.OperationTimeout)
 	defer cancel()
@@ -404,7 +416,7 @@ func (s *Service) packageAdmissionLimits(ctx context.Context, policy UploadPolic
 	if err != nil || work.Err() != nil || files < 1 || bytes < 1 {
 		return 0, 0, ErrUnavailable
 	}
-	return min(files, policy.MaxPackageFiles), min(bytes, policy.MaxPackageBytes), nil
+	return min(files, maxFiles), min(bytes, maxBytes), nil
 }
 
 func (s *Service) CreatePackage(ctx context.Context, p Principal, key string, in PackageRequest) (Package, error) {
@@ -432,12 +444,12 @@ func (s *Service) CreatePackage(ctx context.Context, p Principal, key string, in
 	if err != nil {
 		return out, err
 	}
-	if len(in.ResourceIDs) > policy.MaxPackageFiles*policy.MaxPackageParts {
-		return out, ErrInput
-	}
 	maxFiles, maxBytes, err := s.packageAdmissionLimits(ctx, policy)
 	if err != nil {
 		return out, err
+	}
+	if len(in.ResourceIDs) > maxFiles*policy.MaxPackageParts {
+		return out, ErrInput
 	}
 	ids := in.ResourceIDs
 	schools := map[string]bool{}

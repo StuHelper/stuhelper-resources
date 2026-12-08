@@ -119,16 +119,6 @@
               }
             }
           },
-          "503": {
-            "description": "The policy store or an applicable deployment constraint is unavailable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
           "409": {
             "description": "Current revision or idempotency conflict",
             "content": {
@@ -141,6 +131,16 @@
           },
           "413": {
             "description": "Configured resource limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The policy store or an applicable deployment constraint is unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -270,6 +270,16 @@
               "type": "string",
               "maxLength": 2000
             }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "description": "Strong ETag validator returned by a previous 200 response.",
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
           }
         ],
         "responses": {
@@ -279,6 +289,49 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CategoryPage"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "Private conditional revalidation directive (private, no-cache) or no-store when uncacheable.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Strong entity tag for the current authorized representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Headers that vary the representation.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified — current authorized representation matches If-None-Match.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Private conditional revalidation directive (private, no-cache) or no-store when uncacheable.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Strong entity tag for the current authorized representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Headers that vary the representation.",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -612,6 +665,16 @@
                 "restricted"
               ]
             }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "description": "Strong ETag validator returned by a previous 200 response.",
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
           }
         ],
         "responses": {
@@ -621,6 +684,49 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResourcePage"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "Private conditional revalidation directive (private, no-cache) or no-store when uncacheable.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Strong entity tag for the current authorized representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Headers that vary the representation.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified — current authorized representation matches If-None-Match.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Private conditional revalidation directive (private, no-cache) or no-store when uncacheable.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Strong entity tag for the current authorized representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Headers that vary the representation.",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -1044,6 +1150,16 @@
               "type": "string",
               "maxLength": 128
             }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "description": "Strong ETag validator returned by a previous 200 response.",
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
           }
         ],
         "responses": {
@@ -1053,6 +1169,49 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Resource"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "Private conditional revalidation directive (private, no-cache) or no-store when uncacheable.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Strong entity tag for the current authorized representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Headers that vary the representation.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified — current authorized representation matches If-None-Match.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Private conditional revalidation directive (private, no-cache) or no-store when uncacheable.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Strong entity tag for the current authorized representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Headers that vary the representation.",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -2389,6 +2548,16 @@
               "type": "boolean"
             },
             "description": "When true (requires course_id and empty parent_id/after), returns the full course directory tree up to 500 nodes."
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "description": "Strong ETag validator returned by a previous 200 response.",
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
           }
         ],
         "responses": {
@@ -2398,6 +2567,49 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DirectoryPage"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "Private conditional revalidation directive (private, no-cache) or no-store when uncacheable.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Strong entity tag for the current authorized representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Headers that vary the representation.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified — current authorized representation matches If-None-Match.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Private conditional revalidation directive (private, no-cache) or no-store when uncacheable.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Strong entity tag for the current authorized representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Headers that vary the representation.",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -3026,11 +3238,6 @@
                 }
               },
               "Accept-Ranges": {
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "ETag": {
                 "schema": {
                   "type": "string"
                 }
@@ -4543,11 +4750,6 @@
                 "schema": {
                   "type": "string"
                 }
-              },
-              "ETag": {
-                "schema": {
-                  "type": "string"
-                }
               }
             },
             "content": {
@@ -4906,6 +5108,16 @@
                 "restricted"
               ]
             }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "description": "Strong ETag validator returned by a previous 200 response.",
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
           }
         ],
         "responses": {
@@ -4915,6 +5127,49 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResourceCounts"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "Private conditional revalidation directive (private, no-cache) or no-store when uncacheable.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Strong entity tag for the current authorized representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Headers that vary the representation.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified — current authorized representation matches If-None-Match.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Private conditional revalidation directive (private, no-cache) or no-store when uncacheable.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Strong entity tag for the current authorized representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Headers that vary the representation.",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -5771,16 +6026,6 @@
               }
             }
           },
-          "503": {
-            "description": "The policy store or an applicable deployment constraint is unavailable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
           "409": {
             "description": "Current revision or idempotency conflict",
             "content": {
@@ -5793,6 +6038,16 @@
           },
           "413": {
             "description": "Configured resource limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The policy store or an applicable deployment constraint is unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -6366,7 +6621,7 @@
               "type": "string",
               "maxLength": 64
             },
-            "maxItems": 20
+            "maxItems": 50
           },
           "category_id": {
             "type": "string",

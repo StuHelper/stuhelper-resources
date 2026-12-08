@@ -1457,7 +1457,10 @@ export interface operations {
                 limit?: string;
                 include_disabled?: string;
             };
-            header?: never;
+            header?: {
+                /** @description Strong ETag validator returned by a previous 200 response. */
+                "If-None-Match"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -1466,11 +1469,30 @@ export interface operations {
             /** @description Success */
             200: {
                 headers: {
+                    /** @description Private conditional revalidation directive (private, no-cache) or no-store when uncacheable. */
+                    "Cache-Control"?: string;
+                    /** @description Strong entity tag for the current authorized representation. */
+                    ETag?: string;
+                    /** @description Headers that vary the representation. */
+                    Vary?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["CategoryPage"];
                 };
+            };
+            /** @description Not Modified — current authorized representation matches If-None-Match. */
+            304: {
+                headers: {
+                    /** @description Private conditional revalidation directive (private, no-cache) or no-store when uncacheable. */
+                    "Cache-Control"?: string;
+                    /** @description Strong entity tag for the current authorized representation. */
+                    ETag?: string;
+                    /** @description Headers that vary the representation. */
+                    Vary?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Invalid request */
             400: {
@@ -1647,7 +1669,10 @@ export interface operations {
                 tag?: string;
                 access?: "public" | "restricted";
             };
-            header?: never;
+            header?: {
+                /** @description Strong ETag validator returned by a previous 200 response. */
+                "If-None-Match"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -1656,11 +1681,30 @@ export interface operations {
             /** @description Success */
             200: {
                 headers: {
+                    /** @description Private conditional revalidation directive (private, no-cache) or no-store when uncacheable. */
+                    "Cache-Control"?: string;
+                    /** @description Strong entity tag for the current authorized representation. */
+                    ETag?: string;
+                    /** @description Headers that vary the representation. */
+                    Vary?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["ResourcePage"];
                 };
+            };
+            /** @description Not Modified — current authorized representation matches If-None-Match. */
+            304: {
+                headers: {
+                    /** @description Private conditional revalidation directive (private, no-cache) or no-store when uncacheable. */
+                    "Cache-Control"?: string;
+                    /** @description Strong entity tag for the current authorized representation. */
+                    ETag?: string;
+                    /** @description Headers that vary the representation. */
+                    Vary?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Invalid request */
             400: {
@@ -1917,7 +1961,10 @@ export interface operations {
     GetResource: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Strong ETag validator returned by a previous 200 response. */
+                "If-None-Match"?: string;
+            };
             path: {
                 id: string;
             };
@@ -1928,11 +1975,30 @@ export interface operations {
             /** @description Success */
             200: {
                 headers: {
+                    /** @description Private conditional revalidation directive (private, no-cache) or no-store when uncacheable. */
+                    "Cache-Control"?: string;
+                    /** @description Strong entity tag for the current authorized representation. */
+                    ETag?: string;
+                    /** @description Headers that vary the representation. */
+                    Vary?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["Resource"];
                 };
+            };
+            /** @description Not Modified — current authorized representation matches If-None-Match. */
+            304: {
+                headers: {
+                    /** @description Private conditional revalidation directive (private, no-cache) or no-store when uncacheable. */
+                    "Cache-Control"?: string;
+                    /** @description Strong entity tag for the current authorized representation. */
+                    ETag?: string;
+                    /** @description Headers that vary the representation. */
+                    Vary?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Invalid request */
             400: {
@@ -2928,7 +2994,10 @@ export interface operations {
                 /** @description When true (requires course_id and empty parent_id/after), returns the full course directory tree up to 500 nodes. */
                 tree?: boolean;
             };
-            header?: never;
+            header?: {
+                /** @description Strong ETag validator returned by a previous 200 response. */
+                "If-None-Match"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -2937,11 +3006,30 @@ export interface operations {
             /** @description Success */
             200: {
                 headers: {
+                    /** @description Private conditional revalidation directive (private, no-cache) or no-store when uncacheable. */
+                    "Cache-Control"?: string;
+                    /** @description Strong entity tag for the current authorized representation. */
+                    ETag?: string;
+                    /** @description Headers that vary the representation. */
+                    Vary?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["DirectoryPage"];
                 };
+            };
+            /** @description Not Modified — current authorized representation matches If-None-Match. */
+            304: {
+                headers: {
+                    /** @description Private conditional revalidation directive (private, no-cache) or no-store when uncacheable. */
+                    "Cache-Control"?: string;
+                    /** @description Strong entity tag for the current authorized representation. */
+                    ETag?: string;
+                    /** @description Headers that vary the representation. */
+                    Vary?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Invalid request */
             400: {
@@ -3386,7 +3474,6 @@ export interface operations {
                 headers: {
                     "Content-Range"?: string;
                     "Accept-Ranges"?: string;
-                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4386,7 +4473,6 @@ export interface operations {
                 headers: {
                     "Content-Range"?: string;
                     "Accept-Ranges"?: string;
-                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4596,7 +4682,10 @@ export interface operations {
                 tag?: string;
                 access?: "public" | "restricted";
             };
-            header?: never;
+            header?: {
+                /** @description Strong ETag validator returned by a previous 200 response. */
+                "If-None-Match"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -4605,11 +4694,30 @@ export interface operations {
             /** @description Success */
             200: {
                 headers: {
+                    /** @description Private conditional revalidation directive (private, no-cache) or no-store when uncacheable. */
+                    "Cache-Control"?: string;
+                    /** @description Strong entity tag for the current authorized representation. */
+                    ETag?: string;
+                    /** @description Headers that vary the representation. */
+                    Vary?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["ResourceCounts"];
                 };
+            };
+            /** @description Not Modified — current authorized representation matches If-None-Match. */
+            304: {
+                headers: {
+                    /** @description Private conditional revalidation directive (private, no-cache) or no-store when uncacheable. */
+                    "Cache-Control"?: string;
+                    /** @description Strong entity tag for the current authorized representation. */
+                    ETag?: string;
+                    /** @description Headers that vary the representation. */
+                    Vary?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Invalid request */
             400: {
