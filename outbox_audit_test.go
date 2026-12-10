@@ -11,12 +11,8 @@ import (
 
 func TestOutboxRevisionsSchoolScopedWorkerAuditAndFIFO(t *testing.T) {
 	h := newFixture(t)
-	// Confirm seed category outbox events before starting scenario.
-	seedEvents, e := h.repo.PendingOutbox(h.ctx, 100, nil)
-	must(t, e)
-	for _, ev := range seedEvents {
-		must(t, h.repo.ConfirmOutbox(h.ctx, ev.ID))
-	}
+	// Drain seed category outbox events before starting scenario.
+	relayResourcesOutbox(t, h.repo, 100)
 
 	draft := h.draft(t, "oa-item", "restricted")
 	published := h.publish(t, draft)
@@ -34,14 +30,12 @@ func TestOutboxRevisionsSchoolScopedWorkerAuditAndFIFO(t *testing.T) {
 
 	// A-07.1 & A-07.3: Every business outbox event carries a positive revision matching its domain object,
 	// and package event Subject equals pkg.ID.
-	events, e := h.repo.PendingOutbox(h.ctx, 100, nil)
-	must(t, e)
+	events := relayResourcesOutbox(t, h.repo, 100)
 	sawRequest := false
 	sawPackageOutbox := false
 	sawPublishCompleted := false
 	for _, ev := range events {
 		if ev.Type == "resources.discovery.v1" {
-			must(t, h.repo.ConfirmOutbox(h.ctx, ev.ID))
 			continue
 		}
 		var payload struct {
@@ -80,7 +74,6 @@ func TestOutboxRevisionsSchoolScopedWorkerAuditAndFIFO(t *testing.T) {
 				t.Fatalf("publish completed revision=%d want=%d", payload.Revision, published.Revision)
 			}
 		}
-		must(t, h.repo.ConfirmOutbox(h.ctx, ev.ID))
 	}
 	if !sawRequest {
 		t.Fatal("missing request event")
@@ -117,9 +110,8 @@ func TestOutboxRevisionsSchoolScopedWorkerAuditAndFIFO(t *testing.T) {
 		}
 		return nil
 	}))
-	batch, e := h.repo.PendingOutbox(h.ctx, 100, nil)
-	must(t, e)
-	if len(batch) != 100 || batch[0].ID != "early-zz" || batch[0].Subject != "zz-tail-subject" {
+	batch := listPendingResourcesOutbox(t, h.repo)
+	if len(batch) < 100 || batch[0].ID != "early-zz" || batch[0].Subject != "zz-tail-subject" {
 		t.Fatalf("zz-tail-subject was starved by lexicographically earlier subject: first=%+v", batch[0])
 	}
 }

@@ -11,33 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const confirmOutbox = `-- name: ConfirmOutbox :execrows
-UPDATE resources.outbox_events
-SET status = 'delivered',
- sent_at = COALESCE(sent_at, now()),
- lease_owner = NULL,
- lease_until = NULL
-WHERE (payload->>'id' = $1::text OR id::text = $1::text)
- AND (status <> 'delivering' OR lease_until IS NULL OR lease_until <= clock_timestamp())
-`
-
-func (q *Queries) ConfirmOutbox(ctx context.Context, dollar_1 string) (int64, error) {
-	result, err := q.db.Exec(ctx, confirmOutbox, dollar_1)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const notifyOutboxChannel = `-- name: NotifyOutboxChannel :exec
-SELECT pg_notify($1::text, '')
-`
-
-func (q *Queries) NotifyOutboxChannel(ctx context.Context, dollar_1 string) error {
-	_, err := q.db.Exec(ctx, notifyOutboxChannel, dollar_1)
-	return err
-}
-
 const operationalStats = `-- name: OperationalStats :one
 SELECT
  (SELECT count(*) FROM resources.records)::bigint AS records,
@@ -46,7 +19,7 @@ SELECT
  (SELECT count(*) FROM resources.jobs WHERE state = 'working')::bigint AS working_jobs,
  (SELECT count(*) FROM resources.jobs WHERE state = 'failed')::bigint AS failed_jobs,
  (SELECT count(*) FROM resources.jobs WHERE state = 'done')::bigint AS done_jobs,
- (SELECT count(*) FROM resources.outbox_events WHERE status <> 'delivered' AND sent_at IS NULL)::bigint AS pending_outbox,
+ (SELECT count(*) FROM resources.outbox_events WHERE status <> 'delivered' AND sent_at IS NULL)::bigint AS pending_outbox_events,
  (SELECT min(COALESCE(NULLIF(payload->>'time', '')::timestamptz, created_at)) FROM resources.outbox_events WHERE status <> 'delivered' AND sent_at IS NULL)::timestamptz AS oldest_pending_outbox
 `
 
@@ -57,7 +30,7 @@ type OperationalStatsRow struct {
 	WorkingJobs         int64
 	FailedJobs          int64
 	DoneJobs            int64
-	PendingOutbox       int64
+	PendingOutboxEvents int64
 	OldestPendingOutbox pgtype.Timestamptz
 }
 
@@ -71,59 +44,10 @@ func (q *Queries) OperationalStats(ctx context.Context) (OperationalStatsRow, er
 		&i.WorkingJobs,
 		&i.FailedJobs,
 		&i.DoneJobs,
-		&i.PendingOutbox,
+		&i.PendingOutboxEvents,
 		&i.OldestPendingOutbox,
 	)
 	return i, err
-}
-
-const pendingOutbox = `-- name: PendingOutbox :many
-SELECT e.payload
-FROM resources.outbox_events AS e
-WHERE e.sent_at IS NULL
- AND (
-  (e.status = 'pending' AND e.next_attempt_at <= clock_timestamp())
-  OR (e.status = 'delivering' AND e.lease_until IS NOT NULL AND e.lease_until <= clock_timestamp())
- )
- AND NOT (e.aggregate_id = ANY(COALESCE($2::text[], ARRAY[]::text[])))
- AND NOT EXISTS (
-  SELECT 1
-  FROM resources.outbox_events AS prior
-  WHERE prior.aggregate_id = e.aggregate_id
-   AND prior.seq < e.seq
-   AND prior.status IN ('pending', 'delivering', 'dead_letter')
-   AND NOT (
-    (prior.status = 'pending' AND prior.next_attempt_at <= clock_timestamp())
-    OR (prior.status = 'delivering' AND prior.lease_until IS NOT NULL AND prior.lease_until <= clock_timestamp())
-   )
- )
-ORDER BY e.seq ASC
-LIMIT $1
-`
-
-type PendingOutboxParams struct {
-	Limit   int32
-	Column2 []string
-}
-
-func (q *Queries) PendingOutbox(ctx context.Context, arg PendingOutboxParams) ([][]byte, error) {
-	rows, err := q.db.Query(ctx, pendingOutbox, arg.Limit, arg.Column2)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items [][]byte
-	for rows.Next() {
-		var payload []byte
-		if err := rows.Scan(&payload); err != nil {
-			return nil, err
-		}
-		items = append(items, payload)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const pruneDeliveredOutbox = `-- name: PruneDeliveredOutbox :one

@@ -213,15 +213,13 @@ httpapi 支持从宿主请求上下文或受控格式的 X-Request-ID 读取追�
 
 搜索文档使用当前已发布版本，kind 为 resource。未发布替代版本不会覆盖公开标题或关联。发布、版本替换、下架、安全停用、恢复和删除决定均逐对象写入；现有删除决定执行下架，并保留不可见墓碑。
 
-每次来源对象保存都在业务事务内追加 discovery_history，并写入 resources.discovery.v1 outbox 与 pg_notify('resources_outbox', '')。不可见文档是墓碑，标题为空且不携带课程和教师关联。原始对象删除后，墓碑仍保留。
+每次来源对象保存都在业务事务内追加 discovery_history，并通过平台 `outbox.Queue.Enqueue` 写入 `resources.discovery.v1` 事件并统一通知 `stuhelper_outbox`。不可见文档是墓碑，标题为空且不携带课程和教师关联。原始对象删除后，墓碑仍保留。
 
 事件采用 CloudEvents 1.0。source 为 resources，subject 等于 data.target.id，事件 ID 由对象 ID 与修订确定。相同请求重放沿用业务幂等回执，不重复写入投影事件。普通业务事件也使用该封套，只携带业务修订。
 
-模块导出 OutboxChannel。postgres.Repository.PendingOutbox(ctx, limit, excludeSubjects) 按写入自增序号全局先进先出返回待发送 Envelope，每批 1 至 100 条，最多排除 1000 个主题。nil 与空集合等价，排除在 LIMIT 前执行，同主题严格保持写入顺序。
+模块导出统一通道 `OutboxChannel`（`stuhelper_outbox`），`postgres.Repository.Outbox()` 返回平台 `outbox.Queue`。宿主通过 `RelayBatch` 以 `FOR UPDATE SKIP LOCKED` 短租约批处理消费并确认事件。
 
-outbox 只用 sent_at 表示确认状态，未发送部分索引支持空闲与积压查询。读取不认领、不确认事件。ConfirmOutbox(ctx, id) 在所有订阅消费者持久提交后调用，重复确认保留首次时间，不存在的 ID 返回 not_found。
-
-backend relay 负责 LISTEN、启动和重连补读，以及每 60 秒的未发送索引兜底。失败按 5 秒起的指数退避重试，最长一小时，累计 24 小时转待处理。excludeSubjects 接收退避和待处理主题，消费者按事件 ID 去重。
+backend relay 监听 `stuhelper_outbox`（负载 `resources`）并结合定时补读驱动 `RelayBatch`。失败按指数退避重试，累计 24 小时转 `dead_letter` 等待人工重放；消费者按事件 ID 去重。
 
 Service.DiscoveryCurrent(ctx, principal, ids) 接收可信请求人与 1 至 100 个 ID。按当前 discover 权限逐学校过滤，外部授权完成后重新读取发布状态，避免返回授权等待期间已下架的资料。拒绝返回空集合，依赖故障返回错误。
 
@@ -293,7 +291,7 @@ paid 在事务内检查当前资料与版本可交付性。资料不存在、下
 
 每个事件 Schema 保存于 contracts 对应事件名文件，SHA-256 记录在 entitlement-events.sha256.json。
 
-`contracts` 中的 billing Schema 用于校验消费事件。权益结果沿用 `PendingOutbox`、`ConfirmOutbox` 及 `resources_outbox` 通道。
+`contracts` 中的 billing Schema 用于校验消费事件。权益结果沿用共享 `outbox.Queue` 与 `stuhelper_outbox` 通道。
 
 运行身份需要 coverage、purchases、memberships 的 SELECT/INSERT/UPDATE，以及 inbox 的 SELECT/INSERT。权益消费不读取其他模块的表。购买来源不自动清理，保留供退款、重投与账号查询使用。
 

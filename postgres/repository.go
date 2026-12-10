@@ -505,13 +505,13 @@ func (r *Repository) OperationalStats(ctx context.Context, now time.Time) (resou
 		return resources.OperationalStats{}, safe(err)
 	}
 	out := resources.OperationalStats{
-		Records:       int(row.Records),
-		Operations:    int(row.Operations),
-		PendingJobs:   int(row.PendingJobs),
-		WorkingJobs:   int(row.WorkingJobs),
-		FailedJobs:    int(row.FailedJobs),
-		DoneJobs:      int(row.DoneJobs),
-		PendingOutbox: int(row.PendingOutbox),
+		Records:             int(row.Records),
+		Operations:          int(row.Operations),
+		PendingJobs:         int(row.PendingJobs),
+		WorkingJobs:         int(row.WorkingJobs),
+		FailedJobs:          int(row.FailedJobs),
+		DoneJobs:            int(row.DoneJobs),
+		PendingOutboxEvents: int(row.PendingOutboxEvents),
 	}
 	out.ActiveJobs = out.PendingJobs + out.WorkingJobs
 	if row.OldestPendingOutbox.Valid {
