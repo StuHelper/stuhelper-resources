@@ -2,16 +2,16 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
-	a "github.com/StuHelper/stuhelper-resources/auditquery"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	a "github.com/StuHelper/stuhelper-resources/auditquery"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestPublicAuditQuery(t *testing.T) {
@@ -19,66 +19,68 @@ func TestPublicAuditQuery(t *testing.T) {
 	if dsn == "" {
 		t.Skip("isolated PostgreSQL required")
 	}
-	cfg, e := pgx.ParseConfig(dsn)
+	ctx := context.Background()
+	cfg, e := pgxpool.ParseConfig(dsn)
 	if e != nil {
 		t.Fatal(e)
 	}
-	admin, e := sql.Open("pgx", cfg.ConnString())
+	admin, e := pgxpool.NewWithConfig(ctx, cfg)
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer admin.Close()
 	name := fmt.Sprintf("audit_l_%d", time.Now().UnixNano())
-	if _, e = admin.Exec(`CREATE DATABASE ` + name); e != nil {
+	if _, e = admin.Exec(ctx, `CREATE DATABASE `+name); e != nil {
 		t.Fatal(e)
 	}
-	defer admin.Exec(`DROP DATABASE ` + name + ` WITH (FORCE)`)
-	cfg.Database = name
-	db := stdlib.OpenDB(*cfg)
+	defer func() { _, _ = admin.Exec(ctx, `DROP DATABASE `+name+` WITH (FORCE)`) }()
+	cfg.ConnConfig.Database = name
+	pool, e := pgxpool.NewWithConfig(ctx, cfg)
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer db.Close()
-	if _, e = db.Exec(Schema); e != nil {
+	defer pool.Close()
+	if e = MigrateSchema(ctx, pool); e != nil {
 		t.Fatal(e)
 	}
 	role := name + "_reader"
-	if _, e = admin.Exec(`CREATE ROLE ` + role + ` LOGIN`); e != nil {
+	if _, e = admin.Exec(ctx, `CREATE ROLE `+role+` LOGIN`); e != nil {
 		t.Fatal(e)
 	}
-	defer admin.Exec(`DROP ROLE ` + role)
-	defer admin.Exec(`DROP DATABASE ` + name + ` WITH (FORCE)`)
-	if _, e = db.Exec(`GRANT USAGE ON SCHEMA resources TO ` + role + `; GRANT SELECT ON resources.audit,resources.audit_retention TO ` + role); e != nil {
+	defer func() { _, _ = admin.Exec(ctx, `DROP ROLE `+role) }()
+	if _, e = pool.Exec(ctx, `GRANT USAGE ON SCHEMA resources TO `+role+`; GRANT SELECT ON resources.audit,resources.audit_retention TO `+role); e != nil {
 		t.Fatal(e)
 	}
-	cfg.User = role
-	runtimeDB := stdlib.OpenDB(*cfg)
-	defer runtimeDB.Close()
-	if _, e = runtimeDB.Exec(`DELETE FROM resources.audit`); e == nil {
+	runtimeCfg := cfg.Copy()
+	runtimeCfg.ConnConfig.User = role
+	runtimePool, e := pgxpool.NewWithConfig(ctx, runtimeCfg)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer runtimePool.Close()
+	if _, e = runtimePool.Exec(ctx, `DELETE FROM resources.audit`); e == nil {
 		t.Fatal("runtime reader can delete audit")
 	}
-	ctx := context.Background()
-	repo := &Repository{DB: runtimeDB}
+	repo := New(runtimePool)
 	at := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
-	put := func(tx interface {
-		ExecContext(context.Context, string, ...any) (sql.Result, error)
-		QueryRowContext(context.Context, string, ...any) *sql.Row
+	put := func(exec interface {
+		Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 	}, id, school string, when time.Time) string {
 		t.Helper()
-		_, e := tx.ExecContext(ctx, `INSERT INTO resources.audit(id,data) VALUES($1,jsonb_build_object('Actor','actor','ResourceID','target','Type','changed','SchoolID',$3::text,'Time',$2::text,'secret','DO_NOT_EXPOSE'))`, id, when.Format(time.RFC3339Nano), school)
+		_, e := exec.Exec(ctx, `INSERT INTO resources.audit(id,data) VALUES($1,jsonb_build_object('Actor','actor','ResourceID','target','Type','changed','SchoolID',$3::text,'Time',$2::text,'secret','DO_NOT_EXPOSE'))`, id, when.Format(time.RFC3339Nano), school)
 		if e != nil {
 			t.Fatal(e)
 		}
 		return id
 	}
-	first := put(db, "a", "school", at)
-	second := put(db, "b", "school", at)
-	put(db, "c", "other", at.Add(-time.Minute))
-	late, e := db.Begin()
+	first := put(pool, "a", "school", at)
+	second := put(pool, "b", "school", at)
+	put(pool, "c", "other", at.Add(-time.Minute))
+	late, e := pool.Begin(ctx)
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer late.Rollback()
+	defer func() { _ = late.Rollback(ctx) }()
 	put(late, "late", "school", at.Add(-time.Second))
 	q := a.Request{Scopes: []a.Scope{{School: "*", Group: "*", Module: "resources"}}, Until: at.Add(time.Hour), Limit: 1}
 	page, e := repo.ReadAudit(ctx, q)
@@ -93,10 +95,10 @@ func TestPublicAuditQuery(t *testing.T) {
 	if strings.Contains(string(raw), "DO_NOT_EXPOSE") {
 		t.Fatal("private data exposed")
 	}
-	if e = late.Commit(); e != nil {
+	if e = late.Commit(ctx); e != nil {
 		t.Fatal(e)
 	}
-	put(db, "backdated", "school", at.Add(-time.Second))
+	put(pool, "backdated", "school", at.Add(-time.Second))
 	q.Snapshot = page.Snapshot
 	q.Before = &a.Position{Time: r.CreatedAt, Source: r.Source, ID: r.ID}
 	q.Limit = 101
@@ -172,7 +174,7 @@ func TestPublicAuditQuery(t *testing.T) {
 	}
 	q.Scopes = []a.Scope{{School: "*", Group: "*", Module: "resources"}}
 	q.Snapshot = page.Snapshot
-	if _, e = db.Exec(`UPDATE resources.audit SET reason='reviewed',result='success'`); e != nil {
+	if _, e = pool.Exec(ctx, `UPDATE resources.audit SET reason='reviewed',result='success'`); e != nil {
 		t.Fatal(e)
 	}
 	if _, e = repo.ReadAudit(ctx, q); e == nil {
@@ -184,7 +186,7 @@ func TestPublicAuditQuery(t *testing.T) {
 		t.Fatal(summary, e)
 	}
 	q.Snapshot = summary.Snapshot
-	if _, e = db.Exec(`DELETE FROM resources.audit`); e != nil {
+	if _, e = pool.Exec(ctx, `DELETE FROM resources.audit`); e != nil {
 		t.Fatal(e)
 	}
 	if _, e = repo.ReadAudit(ctx, q); e == nil {

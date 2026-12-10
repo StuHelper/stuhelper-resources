@@ -571,8 +571,7 @@ type Transaction interface {
 	SavePurchase(PurchaseSource) error
 	Membership(string, string) (Membership, error)
 	SaveMembership(Membership) error
-	Inbox(string) (bool, error)
-	SaveInbox(string) error
+	RecordInbox(eventID, aggregateKey string, revision int64) (duplicate bool, stale bool, err error)
 	Envelope(Envelope) error
 	Rights(string, string, string, string, string, time.Time) (Entitlement, error)
 	DiscoveryCurrent([]string) ([]DiscoveryDocument, error)

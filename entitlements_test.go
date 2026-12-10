@@ -121,7 +121,7 @@ func TestEntitlementSourcesCoverageExpiryRefundAndEligibility(t *testing.T) {
 		t.Fatal(rows)
 	}
 	var count int
-	must(t, h.db.QueryRow(`SELECT count(*) FROM resources.outbox WHERE data->>'type'='resources.entitlement.granted.v1'`).Scan(&count))
+	must(t, h.db.QueryRow(context.Background(), `SELECT count(*) FROM resources.outbox_events WHERE topic='resources.entitlement.granted.v1'`).Scan(&count))
 	if count != 2 {
 		t.Fatal(count)
 	}
@@ -140,28 +140,28 @@ func TestEntitlementRejectedAtomicInboxAndValidation(t *testing.T) {
 		}
 	}
 	var count int
-	must(t, h.db.QueryRow(`SELECT count(*) FROM resources.outbox WHERE data->>'type'='resources.entitlement.rejected.v1'`).Scan(&count))
+	must(t, h.db.QueryRow(context.Background(), `SELECT count(*) FROM resources.outbox_events WHERE topic='resources.entitlement.rejected.v1'`).Scan(&count))
 	if count != 2 {
 		t.Fatal(count)
 	}
 	item := h.publish(t, h.draft(t, "atomic", "restricted"))
 	data := map[string]any{"order_id": "atomic", "owner": reader, "resource_id": item.ID, "revision": 1}
-	must(t, h.admin.QueryRow(`SELECT current_user`).Scan(new(string)))
+	must(t, h.admin.QueryRow(context.Background(), `SELECT current_user`).Scan(new(string)))
 	// Force outbox failure through a transaction-scoped database constraint.
-	_, e := h.admin.Exec(`ALTER TABLE resources.outbox ADD CONSTRAINT reject_entitlement CHECK(data->>'type'<>'resources.entitlement.granted.v1')`)
+	_, e := h.admin.Exec(context.Background(), `ALTER TABLE resources.outbox_events ADD CONSTRAINT reject_entitlement CHECK(topic<>'resources.entitlement.granted.v1')`)
 	must(t, e)
 	if h.billing(t, "atomic-event", "billing.resource-unlock.paid.v1", "atomic", data) == nil {
 		t.Fatal("expected rollback")
 	}
-	must(t, h.db.QueryRow(`SELECT count(*) FROM resources.inbox WHERE id='atomic-event'`).Scan(&count))
+	must(t, h.db.QueryRow(context.Background(), `SELECT count(*) FROM resources.inbox_receipts WHERE aggregate_key='billing:purchase:atomic'`).Scan(&count))
 	if count != 0 {
 		t.Fatal("inbox committed")
 	}
-	must(t, h.db.QueryRow(`SELECT count(*) FROM resources.purchases WHERE id='atomic'`).Scan(&count))
+	must(t, h.db.QueryRow(context.Background(), `SELECT count(*) FROM resources.purchases WHERE id='atomic'`).Scan(&count))
 	if count != 0 {
 		t.Fatal("purchase committed")
 	}
-	_, e = h.admin.Exec(`ALTER TABLE resources.outbox DROP CONSTRAINT reject_entitlement`)
+	_, e = h.admin.Exec(context.Background(), `ALTER TABLE resources.outbox_events DROP CONSTRAINT reject_entitlement`)
 	must(t, e)
 	must(t, h.billing(t, "atomic-event", "billing.resource-unlock.paid.v1", "atomic", data))
 	data["unexpected"] = "rejected"
@@ -229,11 +229,11 @@ func TestConcurrentBillingDeliveryAndEventSchemas(t *testing.T) {
 		must(t, e)
 	}
 	var count int
-	must(t, h.db.QueryRow(`SELECT count(*) FROM resources.purchases WHERE id='concurrent'`).Scan(&count))
+	must(t, h.db.QueryRow(context.Background(), `SELECT count(*) FROM resources.purchases WHERE id='concurrent'`).Scan(&count))
 	if count != 1 {
 		t.Fatal(count)
 	}
-	must(t, h.db.QueryRow(`SELECT count(*) FROM resources.outbox WHERE data->>'type'='resources.entitlement.granted.v1'`).Scan(&count))
+	must(t, h.db.QueryRow(context.Background(), `SELECT count(*) FROM resources.outbox_events WHERE topic='resources.entitlement.granted.v1'`).Scan(&count))
 	if count != 1 {
 		t.Fatal(count)
 	}
@@ -297,7 +297,7 @@ func TestPurchaseAndDownloadConditionsAreIndependent(t *testing.T) {
 		}
 	}
 	var n int
-	must(t, h.db.QueryRow("SELECT count(*) FROM resources.purchases WHERE id='independent' AND data->>'revoked'='false'").Scan(&n))
+	must(t, h.db.QueryRow(context.Background(), "SELECT count(*) FROM resources.purchases WHERE id='independent' AND data->>'revoked'='false'").Scan(&n))
 	if n != 1 {
 		t.Fatal("qualification change removed purchase", n)
 	}
@@ -476,7 +476,7 @@ func TestListsLoadVersionsRightsAndInstructorClosuresInBatches(t *testing.T) {
 		item := h.publish(t, h.draft(t, "audit-"+id, "restricted"))
 		h.purchase(t, item.ID, "order-"+id, 1, false)
 	}
-	_, e := h.admin.Exec(`UPDATE resources.versions SET data=jsonb_set(data,'{Version,verified_instructor}','true')`)
+	_, e := h.admin.Exec(context.Background(), `UPDATE resources.versions SET data=jsonb_set(data,'{Version,verified_instructor}','true')`)
 	must(t, e)
 	repo := &countedListRepository{Repository: h.repo}
 	svc, e := r.New(repo, r.Dependencies{Authority: h.auth, Catalog: h.catalog, Files: h.files, Moderation: h.moderation}, h.cfg)

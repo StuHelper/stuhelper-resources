@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	m "github.com/StuHelper/stuhelper-resources"
-	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"os"
 	"reflect"
@@ -30,15 +29,15 @@ func TestDiscoveryOutboxNotificationRollbackExclusionAndConfirmation(t *testing.
 		}
 	}
 	var beforeAudits int
-	if e = db.QueryRow(`SELECT count(*) FROM resources.audit`).Scan(&beforeAudits); e != nil {
+	if e = db.QueryRow(ctx, `SELECT count(*) FROM resources.audit`).Scan(&beforeAudits); e != nil {
 		t.Fatal(e)
 	}
-	listener, e := repo.DB.Conn(ctx)
+	listener, e := repo.Pool.Acquire(ctx)
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer listener.Close()
-	if _, e = listener.ExecContext(ctx, "LISTEN "+m.OutboxChannel); e != nil {
+	defer listener.Release()
+	if _, e = listener.Exec(ctx, "LISTEN "+m.OutboxChannel); e != nil {
 		t.Fatal(e)
 	}
 	publish := func(tx m.Transaction, id, subject string, revision int64) error {
@@ -55,7 +54,7 @@ func TestDiscoveryOutboxNotificationRollbackExclusionAndConfirmation(t *testing.
 		}
 		wait, cancel := context.WithTimeout(ctx, 40*time.Millisecond)
 		defer cancel()
-		e = listener.Raw(func(raw any) error { _, e := raw.(*stdlib.Conn).Conn().WaitForNotification(wait); return e })
+		_, e = listener.Conn().WaitForNotification(wait)
 		if !errors.Is(e, context.DeadlineExceeded) {
 			t.Fatal("notified before commit", e)
 		}
@@ -65,7 +64,7 @@ func TestDiscoveryOutboxNotificationRollbackExclusionAndConfirmation(t *testing.
 		t.Fatal(e)
 	}
 	noNotice, cancelNoNotice := context.WithTimeout(ctx, 40*time.Millisecond)
-	e = listener.Raw(func(raw any) error { _, e := raw.(*stdlib.Conn).Conn().WaitForNotification(noNotice); return e })
+	_, e = listener.Conn().WaitForNotification(noNotice)
 	cancelNoNotice()
 	if !errors.Is(e, context.DeadlineExceeded) {
 		t.Fatal("rollback notified", e)
@@ -75,7 +74,7 @@ func TestDiscoveryOutboxNotificationRollbackExclusionAndConfirmation(t *testing.
 		t.Fatal("rollback outbox", pending, e)
 	}
 	var audits int
-	if e = db.QueryRow(`SELECT count(*) FROM resources.audit`).Scan(&audits); e != nil || audits != beforeAudits {
+	if e = db.QueryRow(ctx, `SELECT count(*) FROM resources.audit`).Scan(&audits); e != nil || audits != beforeAudits {
 		t.Fatal("rollback audit", audits, e)
 	}
 	e = repo.Transaction(ctx, func(tx m.Transaction) error {
@@ -93,14 +92,11 @@ func TestDiscoveryOutboxNotificationRollbackExclusionAndConfirmation(t *testing.
 		t.Fatal(e)
 	}
 	wait, cancel := context.WithTimeout(ctx, time.Second)
-	e = listener.Raw(func(raw any) error {
-		n, e := raw.(*stdlib.Conn).Conn().WaitForNotification(wait)
-		if e == nil && (n.Channel != m.OutboxChannel || n.Payload != "") {
-			t.Error(n)
-		}
-		return e
-	})
+	n, e := listener.Conn().WaitForNotification(wait)
 	cancel()
+	if e == nil && (n.Channel != m.OutboxChannel || n.Payload != "") {
+		t.Error(n)
+	}
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -122,19 +118,19 @@ func TestDiscoveryOutboxNotificationRollbackExclusionAndConfirmation(t *testing.
 		}
 	}
 	var first, second time.Time
-	if e = db.QueryRow(`SELECT sent_at FROM resources.outbox WHERE id='ready'`).Scan(&first); e != nil {
+	if e = db.QueryRow(ctx, `SELECT sent_at FROM resources.outbox_events WHERE payload->>'id'='ready'`).Scan(&first); e != nil {
 		t.Fatal(e)
 	}
 	if e = repo.ConfirmOutbox(ctx, "ready"); e != nil {
 		t.Fatal(e)
 	}
-	if e = db.QueryRow(`SELECT sent_at FROM resources.outbox WHERE id='ready'`).Scan(&second); e != nil || !first.Equal(second) {
+	if e = db.QueryRow(ctx, `SELECT sent_at FROM resources.outbox_events WHERE payload->>'id'='ready'`).Scan(&second); e != nil || !first.Equal(second) {
 		t.Fatal(first, second, e)
 	}
 	if e = repo.ConfirmOutbox(ctx, "missing"); !errors.Is(e, m.ErrNotFound) {
 		t.Fatal(e)
 	}
-	if _, e = listener.ExecContext(ctx, "UNLISTEN *"); e != nil {
+	if _, e = listener.Exec(ctx, "UNLISTEN *"); e != nil {
 		t.Fatal(e)
 	}
 	if e = repo.Transaction(ctx, func(tx m.Transaction) error {
@@ -296,7 +292,7 @@ func TestDiscoverySnapshotStableVersionsTombstonesAndSchema(t *testing.T) {
 			t.Fatal("private data in discovery", string(payload))
 		}
 		var stored []byte
-		if e = db.QueryRow(`SELECT data FROM resources.discovery_history WHERE id=$1 AND revision=($2::jsonb->>'revision')::bigint`, event.Subject, []byte(event.Data)).Scan(&stored); e != nil {
+		if e = db.QueryRow(ctx, `SELECT data FROM resources.discovery_history WHERE id=$1 AND revision=($2::jsonb->>'revision')::bigint`, event.Subject, []byte(event.Data)).Scan(&stored); e != nil {
 			t.Fatal(e)
 		}
 		var document, history m.DiscoveryDocument
@@ -311,20 +307,20 @@ func TestDiscoverySnapshotStableVersionsTombstonesAndSchema(t *testing.T) {
 		}
 	}
 	// An outbox failure rolls back the object and its immutable discovery history.
-	if _, e = db.Exec(`ALTER TABLE resources.outbox ADD CONSTRAINT reject_discovery CHECK(data->>'type'<>'resources.discovery.v1') NOT VALID`); e != nil {
+	if _, e = db.Exec(ctx, `ALTER TABLE resources.outbox_events ADD CONSTRAINT reject_discovery CHECK(topic<>'resources.discovery.v1') NOT VALID`); e != nil {
 		t.Fatal(e)
 	}
 	if e = repo.Transaction(ctx, func(tx m.Transaction) error { return save(tx, "rollback", "published", 2) }); e == nil {
 		t.Fatal("outbox failure ignored")
 	}
 	var count int
-	if e = db.QueryRow(`SELECT count(*) FROM resources.discovery_history WHERE id='rollback'`).Scan(&count); e != nil || count != 0 {
+	if e = db.QueryRow(ctx, `SELECT count(*) FROM resources.discovery_history WHERE id='rollback'`).Scan(&count); e != nil || count != 0 {
 		t.Fatal(count, e)
 	}
-	if e = db.QueryRow(`SELECT count(*) FROM resources.records WHERE id='rollback'`).Scan(&count); e != nil || count != 0 {
+	if e = db.QueryRow(ctx, `SELECT count(*) FROM resources.records WHERE id='rollback'`).Scan(&count); e != nil || count != 0 {
 		t.Fatal(count, e)
 	}
-	if _, e = db.Exec(`DELETE FROM resources.discovery_history WHERE id='c' AND revision=2`); e != nil {
+	if _, e = db.Exec(ctx, `DELETE FROM resources.discovery_history WHERE id='c' AND revision=2`); e != nil {
 		t.Fatal(e)
 	}
 	if _, e = repo.DiscoverySnapshot(ctx, cursor, 1); !errors.Is(e, m.ErrUnavailable) {

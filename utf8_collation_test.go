@@ -3,11 +3,11 @@ package resources_test
 import (
 	"context"
 	"crypto/rand"
-	"database/sql"
 	"encoding/hex"
 	"fmt"
 	r "github.com/StuHelper/stuhelper-resources"
 	rp "github.com/StuHelper/stuhelper-resources/postgres"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"os"
 	"strings"
 	"testing"
@@ -36,56 +36,60 @@ func TestUTF8CollationDatabasePreservesByteOrderForReferencesAndPagination(t *te
 	if dsn == "" {
 		t.Skip("isolated PostgreSQL required")
 	}
-	control, e := sql.Open("pgx", dsn)
+	ctx := context.Background()
+	control, e := pgxpool.New(ctx, dsn)
 	must(t, e)
 	var b [8]byte
 	_, e = rand.Read(b[:])
 	must(t, e)
 	name := "resources_icu_" + hex.EncodeToString(b[:])
 	role := name + "_runtime"
-	_, e = control.Exec(`CREATE DATABASE ` + name + ` TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER icu ICU_LOCALE 'en-US-u-ka-shifted'`)
+	_, e = control.Exec(ctx, `CREATE DATABASE `+name+` TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER icu ICU_LOCALE 'en-US-u-ka-shifted'`)
 	if e != nil {
 		control.Close()
 		t.Fatalf("create ICU UTF-8 database: %v", e)
 	}
-	admin, e := sql.Open("pgx", dsn+" dbname="+name)
+	admin, e := pgxpool.New(ctx, dsn+" dbname="+name)
 	must(t, e)
-	_, e = admin.Exec(rp.Schema)
-	must(t, e)
-	_, e = admin.Exec(fmt.Sprintf(`CREATE ROLE %s LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+	must(t, rp.MigrateSchema(ctx, admin))
+	_, e = admin.Exec(ctx, fmt.Sprintf(`CREATE ROLE %s LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
  GRANT USAGE ON SCHEMA resources TO %s; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA resources TO %s;
- REVOKE UPDATE,DELETE ON resources.audit,resources.replays,resources.category_revisions,resources.inbox,resources.upload_policy_revisions,resources.upload_purpose_revisions FROM %[4]s;
- REVOKE INSERT,UPDATE,DELETE ON resources.list_cursor_key FROM %[4]s;
- REVOKE ALL ON SCHEMA public FROM PUBLIC;`, role, role, role, role))
+ GRANT USAGE ON ALL SEQUENCES IN SCHEMA resources TO %s;
+ REVOKE UPDATE,DELETE ON resources.audit,resources.replays,resources.category_revisions,resources.upload_policy_revisions,resources.upload_purpose_revisions FROM %[5]s;
+ REVOKE INSERT,UPDATE,DELETE ON resources.list_cursor_key FROM %[5]s;
+ REVOKE INSERT,UPDATE,DELETE,TRUNCATE ON resources.goose_db_version,resources.schema_migration_checksums FROM PUBLIC,%[5]s;
+ REVOKE DELETE,TRUNCATE ON resources.outbox_events,resources.inbox_revisions FROM PUBLIC,%[5]s;
+ REVOKE UPDATE,DELETE,TRUNCATE ON resources.inbox_receipts FROM PUBLIC,%[5]s;
+ GRANT EXECUTE ON FUNCTION resources.prune_delivered_outbox(timestamptz,integer) TO %[5]s;
+ REVOKE ALL ON SCHEMA public FROM PUBLIC;`, role, role, role, role, role))
 	must(t, e)
-	db, e := sql.Open("pgx", dsn+" dbname="+name+" user="+role)
+	db, e := pgxpool.New(ctx, dsn+" dbname="+name+" user="+role)
 	must(t, e)
 	t.Cleanup(func() {
 		db.Close()
 		admin.Close()
-		_, _ = control.Exec(`DROP DATABASE ` + name + ` WITH (FORCE)`)
-		_, _ = control.Exec(`DROP ROLE ` + role)
+		_, _ = control.Exec(ctx, `DROP DATABASE `+name+` WITH (FORCE)`)
+		_, _ = control.Exec(ctx, `DROP ROLE `+role)
 		control.Close()
 	})
 
-	repo := &rp.Repository{DB: db}
-	ctx := context.Background()
+	repo := rp.New(db)
 	must(t, repo.CheckRuntime(ctx))
 	// Verify that an ICU database can serve the reporter's keyset page in
 	// index order. Disable sequential scans to check index compatibility
 	// independently of the small fixture size.
-	tx, err := db.BeginTx(ctx, nil)
+	tx, err := db.Begin(ctx)
 	must(t, err)
-	defer tx.Rollback()
-	_, err = tx.Exec("SET LOCAL enable_seqscan = off")
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, "SET LOCAL enable_seqscan = off")
 	must(t, err)
 	var plan string
-	err = tx.QueryRow(`EXPLAIN (FORMAT JSON) SELECT data FROM resources.requests WHERE data->'Reporter'='{}'::jsonb AND id COLLATE "C">'after' ORDER BY id COLLATE "C" LIMIT 20`).Scan(&plan)
+	err = tx.QueryRow(ctx, `EXPLAIN (FORMAT JSON) SELECT data FROM resources.requests WHERE data->'Reporter'='{}'::jsonb AND id COLLATE "C">'after' ORDER BY id COLLATE "C" LIMIT 20`).Scan(&plan)
 	must(t, err)
 	if strings.Contains(plan, `"Node Type": "Sort"`) || !strings.Contains(plan, `"Index Name": "resources_requests_reporter_c"`) {
 		t.Fatalf("reporter page lacks ordered index scan: %s", plan)
 	}
-	must(t, tx.Rollback())
+	must(t, tx.Rollback(ctx))
 	clock := &testClock{t: time.Date(2026, 11, 18, 0, 0, 0, 0, time.UTC)}
 	auth := &authority{deny: map[string]bool{}}
 	f := &files{items: map[string]r.FileEvidence{}, refs: map[string]string{}, released: map[string]bool{}}

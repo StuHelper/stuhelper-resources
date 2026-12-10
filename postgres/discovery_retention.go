@@ -2,52 +2,53 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"errors"
+
+	"github.com/StuHelper/stuhelper-resources/postgres/internal/db"
+	"github.com/jackc/pgx/v5"
 )
 
 // MaintainDiscoveryHistory scans at most one bounded page and returns terminal
 // revisions with affirmative delivery evidence. Each retry gets a later turn.
 func (r *Repository) MaintainDiscoveryHistory(ctx context.Context, limit int) (map[string]int64, map[string]int64, error) {
-	if _, err := r.DB.ExecContext(ctx, "SELECT resources.maintain_discovery_history($1)", limit); err != nil {
+	q := db.New(r.Pool)
+	if err := q.MaintainDiscoveryHistory(ctx, int32(limit)); err != nil {
 		return nil, nil, safe(err)
 	}
-	rows, err := r.DB.QueryContext(ctx, "SELECT * FROM resources.claim_discovery_retirements($1)", limit)
+	rows, err := q.ClaimDiscoveryRetirements(ctx, int32(limit))
 	if err != nil {
 		return nil, nil, safe(err)
 	}
-	defer rows.Close()
 	candidates, sealed := map[string]int64{}, map[string]int64{}
-	for rows.Next() {
-		var id string
-		var rev int64
-		var finished bool
-		if err := rows.Scan(&id, &rev, &finished); err != nil {
-			return nil, nil, safe(err)
-		}
-		if finished {
-			sealed[id] = rev
+	for _, row := range rows {
+		if row.AlreadySealed {
+			sealed[row.ObjectID] = row.ObjectRevision
 		} else {
-			candidates[id] = rev
+			candidates[row.ObjectID] = row.ObjectRevision
 		}
 	}
-	return candidates, sealed, safe(rows.Err())
+	return candidates, sealed, nil
 }
+
 func (r *Repository) SealDiscoveryRetirement(ctx context.Context, id string, rev int64) (bool, error) {
-	var ok bool
-	err := r.DB.QueryRowContext(ctx, "SELECT resources.seal_discovery_retirement($1,$2)", id, rev).Scan(&ok)
+	ok, err := db.New(r.Pool).SealDiscoveryRetirement(ctx, db.SealDiscoveryRetirementParams{
+		Column1: id,
+		Column2: rev,
+	})
 	return ok, safe(err)
 }
+
 func (r *Repository) AcknowledgeDiscoveryRetirement(ctx context.Context, id string, rev int64) error {
-	_, err := r.DB.ExecContext(ctx, "SELECT resources.ack_discovery_retirement($1,$2)", id, rev)
+	err := db.New(r.Pool).AckDiscoveryRetirement(ctx, db.AckDiscoveryRetirementParams{
+		Column1: id,
+		Column2: rev,
+	})
 	return safe(err)
 }
-func (r *Repository) CurrentDiscoveryRevision(ctx context.Context, id string) (int64, error) {
-	query := "SELECT revision FROM resources.discovery_history WHERE id=$1 ORDER BY revision DESC LIMIT 1"
 
-	var rev int64
-	err := r.DB.QueryRowContext(ctx, query, id).Scan(&rev)
-	if errors.Is(err, sql.ErrNoRows) {
+func (r *Repository) CurrentDiscoveryRevision(ctx context.Context, id string) (int64, error) {
+	rev, err := db.New(r.Pool).CurrentDiscoveryRevision(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil
 	}
 	return rev, safe(err)

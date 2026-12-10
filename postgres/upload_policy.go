@@ -1,11 +1,24 @@
 package postgres
 
-import "github.com/StuHelper/stuhelper-resources"
+import (
+	"encoding/json"
+
+	"github.com/StuHelper/stuhelper-resources"
+	"github.com/StuHelper/stuhelper-resources/postgres/internal/db"
+)
 
 func (t *transaction) UploadPolicy() (resources.UploadPolicy, error) {
-	return read[resources.UploadPolicy](t, `SELECT data FROM resources.upload_policy_revisions ORDER BY revision DESC LIMIT 1`)
+	raw, err := t.q.GetUploadPolicy(t.ctx)
+	return decodeOne[resources.UploadPolicy](raw, err)
 }
 
 func (t *transaction) SaveUploadPolicy(policy resources.UploadPolicy) error {
-	return t.save(`INSERT INTO resources.upload_policy_revisions(revision,data) VALUES($1,$2)`, policy, policy.Revision)
+	data, err := json.Marshal(policy)
+	if err != nil {
+		return resources.ErrInput
+	}
+	return safe(t.q.InsertUploadPolicy(t.ctx, db.InsertUploadPolicyParams{
+		Revision: policy.Revision,
+		Column2:  data,
+	}))
 }

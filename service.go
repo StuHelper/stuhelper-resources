@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/StuHelper/stuhelper-platform/policy"
+	"github.com/StuHelper/stuhelper-platform/transport"
 )
 
 type Service struct {
@@ -17,6 +18,7 @@ type Service struct {
 	policies       *policy.Store
 	now            func() time.Time
 	uploadPurposes map[uploadPurposeKey][]string
+	caches         *serviceCaches
 }
 
 func New(repo Repository, deps Dependencies, cfg Config) (*Service, error) {
@@ -40,7 +42,7 @@ func New(repo Repository, deps Dependencies, cfg Config) (*Service, error) {
 	if deps.TermsSource != nil {
 		cfg.Terms = Terms{}
 	}
-	return &Service{repo: repo, deps: deps, cfg: cfg, policies: deps.Policies, uploadPurposes: purposes, now: func() time.Time { return clock().UTC() }}, nil
+	return &Service{repo: repo, deps: deps, cfg: cfg, policies: deps.Policies, uploadPurposes: purposes, caches: newServiceCaches(), now: func() time.Time { return clock().UTC() }}, nil
 }
 
 // OperationTimeout bounds stream preflight and a single stalled transfer operation.
@@ -411,22 +413,68 @@ func (s *Service) PutCategory(ctx context.Context, p Principal, id, key string, 
 		}
 		return category, nil
 	}, &out)
+	if e == nil {
+		s.invalidateCategoriesCache()
+	}
 	return out, e
 }
-func (s *Service) Categories(ctx context.Context, limit int, after string, includeDisabled bool) (CategoryPage, error) {
-	out := CategoryPage{Items: []Category{}}
+func (s *Service) categoriesCached(ctx context.Context, limit int, after string, includeDisabled bool) (cachedCategoryPage, error) {
 	if limit < 1 || limit > 100 || !optionalID(after) {
-		return out, ErrInput
+		return cachedCategoryPage{}, ErrInput
 	}
-	e := s.repo.Transaction(ctx, func(tx Transaction) error {
-		var e error
-		out.Items, e = tx.Categories(limit, after, includeDisabled)
-		return e
-	})
-	if len(out.Items) == limit {
-		out.NextCursor = out.Items[len(out.Items)-1].ID
+	load := func(loadCtx context.Context) (cachedCategoryPage, error) {
+		page := CategoryPage{Items: []Category{}}
+		err := s.repo.Transaction(loadCtx, func(tx Transaction) error {
+			var txErr error
+			page.Items, txErr = tx.Categories(limit, after, includeDisabled)
+			return txErr
+		})
+		if err != nil {
+			return cachedCategoryPage{}, err
+		}
+		if len(page.Items) == limit {
+			page.NextCursor = page.Items[len(page.Items)-1].ID
+		}
+		return encodeCategoryPage(page)
 	}
-	return out, e
+	if s.caches == nil {
+		return load(ctx)
+	}
+	key := categoryCacheKey{limit: limit, after: after, includeDisabled: includeDisabled}
+	return s.caches.categories.Get(ctx, key, load)
+}
+
+func (s *Service) Categories(ctx context.Context, limit int, after string, includeDisabled bool) (CategoryPage, error) {
+	loaded, err := s.categoriesCached(ctx, limit, after, includeDisabled)
+	if err != nil {
+		return CategoryPage{Items: []Category{}}, err
+	}
+	return cloneCategoryPage(loaded.page), nil
+}
+
+// ReadCategoriesEncoded authorizes the caller live and returns the pre-encoded
+// category page payload from the L3 ReadThroughCache so HTTP handlers serve 304/200
+// with zero additional JSON marshaling.
+func (s *Service) ReadCategoriesEncoded(ctx context.Context, p Principal, limit int, after string, disabled bool) (transport.EncodedPayload, error) {
+	if !p.Valid() {
+		return transport.EncodedPayload{}, ErrUnauthenticated
+	}
+	if e := s.auth(ctx, p, "taxonomy.manage", ""); e != nil {
+		if !denied(e) {
+			return transport.EncodedPayload{}, e
+		}
+		if disabled {
+			return transport.EncodedPayload{}, ErrDenied
+		}
+		if e = s.auth(ctx, p, "discover", ""); e != nil {
+			return transport.EncodedPayload{}, e
+		}
+	}
+	loaded, err := s.categoriesCached(ctx, limit, after, disabled)
+	if err != nil {
+		return transport.EncodedPayload{}, err
+	}
+	return loaded.payload, nil
 }
 func currentCategory(tx Transaction, m Metadata) (Category, error) {
 	c, e := tx.Category(m.CategoryID, 0)

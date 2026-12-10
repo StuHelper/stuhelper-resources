@@ -385,29 +385,31 @@ func (s *Service) Consume(ctx context.Context, event Envelope) error {
 		return ErrInput
 	}
 	return s.repo.Transaction(ctx, func(tx Transaction) error {
-		// Global inbox lock prevents the same event ID racing across subjects.
-		if e := tx.Lock("billing-inbox"); e != nil {
-			return e
+		aggregateKey := "billing:membership:" + hash([]string{member.Owner.Key(), member.PlanID})
+		rev := member.Revision
+		if purchase.OrderID != "" {
+			aggregateKey = "billing:purchase:" + purchase.OrderID
+			rev = purchase.Revision
 		}
-		seen, e := tx.Inbox(event.ID)
-		if e != nil {
+		// Per-aggregate lock serializes events for the same order or membership
+		// without blocking unrelated orders.
+		if e := tx.Lock(aggregateKey); e != nil {
 			return e
-		}
-		if seen {
-			return nil
 		}
 		if purchase.OrderID != "" {
 			old, e := tx.Purchase(purchase.OrderID)
 			if e != nil && !errors.Is(e, ErrNotFound) {
 				return e
 			}
-			if e == nil {
-				if old.Owner != purchase.Owner || old.ResourceID != purchase.ResourceID {
-					return ErrConflict
-				}
-				if old.Revision >= purchase.Revision {
-					return tx.SaveInbox(event.ID)
-				}
+			if e == nil && (old.Owner != purchase.Owner || old.ResourceID != purchase.ResourceID) {
+				return ErrConflict
+			}
+			dup, stale, recErr := tx.RecordInbox(event.ID, aggregateKey, rev)
+			if recErr != nil {
+				return recErr
+			}
+			if dup || stale || (e == nil && old.Revision >= purchase.Revision) {
+				return nil
 			}
 			if !purchase.Revoked {
 				if e = tx.Lock("resource:" + purchase.ResourceID); e != nil {
@@ -459,13 +461,17 @@ func (s *Service) Consume(ctx context.Context, event Envelope) error {
 			if e != nil && !errors.Is(e, ErrNotFound) {
 				return e
 			}
-			if e == nil && old.Revision >= member.Revision {
-				return tx.SaveInbox(event.ID)
+			dup, stale, recErr := tx.RecordInbox(event.ID, aggregateKey, rev)
+			if recErr != nil {
+				return recErr
+			}
+			if dup || stale || (e == nil && old.Revision >= member.Revision) {
+				return nil
 			}
 			if e = tx.SaveMembership(member); e != nil {
 				return e
 			}
 		}
-		return tx.SaveInbox(event.ID)
+		return nil
 	})
 }

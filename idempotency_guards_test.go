@@ -114,7 +114,7 @@ func TestIdempotencyGuardsConcurrentRequestPinningAndConfigValidation(t *testing
 	})
 	must(t, e)
 	var pinnedVersion string
-	must(t, h.admin.QueryRow(`SELECT data->>'VersionID' FROM resources.requests WHERE id=$1`, receipt.ID).Scan(&pinnedVersion))
+	must(t, h.admin.QueryRow(context.Background(), `SELECT data->>'VersionID' FROM resources.requests WHERE id=$1`, receipt.ID).Scan(&pinnedVersion))
 	if pinnedVersion != published.Current.ID {
 		t.Fatalf("CreateRequest pinned stale VersionID %s instead of current %s", pinnedVersion, published.Current.ID)
 	}

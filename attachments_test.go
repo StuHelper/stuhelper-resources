@@ -60,7 +60,7 @@ func TestFileSetReusesDraftAndResubmitsWithNewReview(t *testing.T) {
 		t.Fatalf("file edit allocated another draft: %+v", edited.Proposal)
 	}
 	var count int
-	must(t, h.db.QueryRow(`SELECT count(*) FROM resources.versions WHERE resource_id=$1`, draft.ID).Scan(&count))
+	must(t, h.db.QueryRow(context.Background(), `SELECT count(*) FROM resources.versions WHERE resource_id=$1`, draft.ID).Scan(&count))
 	if count != 1 {
 		t.Fatalf("wanted one version after draft edits, got %d", count)
 	}
@@ -82,7 +82,7 @@ func TestFileSetReusesDraftAndResubmitsWithNewReview(t *testing.T) {
 	if _, err := h.s.ApplyDecision(h.ctx, manager, draft.ID, "late-review", r.AdminDecision{ID: "late-review", VersionID: pending.Proposal.ID, Revision: pending.Revision, Action: "approve"}); !errors.Is(err, r.ErrConflict) {
 		t.Fatalf("old review affected the new attachment set: %v", err)
 	}
-	must(t, h.db.QueryRow(`SELECT count(*) FROM resources.versions WHERE resource_id=$1 AND data->'Version'->>'state' IN ('draft','pending')`, draft.ID).Scan(&count))
+	must(t, h.db.QueryRow(context.Background(), `SELECT count(*) FROM resources.versions WHERE resource_id=$1 AND data->'Version'->>'state' IN ('draft','pending')`, draft.ID).Scan(&count))
 	if count != 1 {
 		t.Fatalf("wanted one current proposal, got %d", count)
 	}

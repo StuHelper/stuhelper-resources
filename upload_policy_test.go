@@ -1,6 +1,7 @@
 package resources_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -135,8 +136,8 @@ func TestUploadPolicyIsRevisionedAuditedAndUsedByEveryInstance(t *testing.T) {
 		t.Fatalf("policy write audit: %+v", page.Records)
 	}
 	var history, events int
-	must(t, h.db.QueryRow(`SELECT count(*) FROM resources.upload_policy_revisions`).Scan(&history))
-	must(t, h.db.QueryRow(`SELECT count(*) FROM resources.outbox WHERE data->>'type'='resources.policy.manage.v1' AND data#>>'{data,revision}'='2'`).Scan(&events))
+	must(t, h.db.QueryRow(context.Background(), `SELECT count(*) FROM resources.upload_policy_revisions`).Scan(&history))
+	must(t, h.db.QueryRow(context.Background(), `SELECT count(*) FROM resources.outbox_events WHERE topic='resources.policy.manage.v1' AND revision=2`).Scan(&events))
 	if history != 2 || events != 1 {
 		t.Fatalf("policy history=%d outbox events=%d", history, events)
 	}

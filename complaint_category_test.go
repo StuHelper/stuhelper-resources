@@ -62,7 +62,7 @@ func TestResourceComplaintCategoryHTTPAndDelivery(t *testing.T) {
 		})
 	}
 	var count int
-	must(t, h.admin.QueryRowContext(h.ctx, `SELECT count(*) FROM resources.requests`).Scan(&count))
+	must(t, h.admin.QueryRow(h.ctx, `SELECT count(*) FROM resources.requests`).Scan(&count))
 	if count != 0 {
 		t.Fatalf("invalid complaints created %d records", count)
 	}
@@ -114,33 +114,35 @@ func TestComplaintMigrationPreservesEvidenceAndRedactsOldReceipts(t *testing.T) 
 	raw, err := json.Marshal(original)
 	must(t, err)
 	digest := sha256.Sum256(raw)
-	_, err = h.admin.ExecContext(h.ctx, `UPDATE resources.requests
+	_, err = h.admin.Exec(h.ctx, `UPDATE resources.requests
 		SET data=jsonb_set(jsonb_set(data #- '{Request,category}' #- '{Receipt,category}' #- '{Receipt,kind}',
 			'{Receipt,resource_title}',to_jsonb('previous title'::text)), '{Receipt,resource_id}',to_jsonb($2::text))
 		WHERE id=$1`, old.ID, item.ID)
 	must(t, err)
-	_, err = h.admin.ExecContext(h.ctx, `UPDATE resources.replays
+	_, err = h.admin.Exec(h.ctx, `UPDATE resources.replays
 		SET data=jsonb_set(jsonb_set(jsonb_set(data #- '{Result,category}' #- '{Result,kind}',
 			'{Digest}',to_jsonb($2::text)), '{Result,resource_title}',to_jsonb('previous title'::text)),
 			'{Result,resource_id}',to_jsonb($3::text))
 		WHERE data#>>'{Result,id}'=$1`,
 		old.ID, hex.EncodeToString(digest[:]), item.ID)
 	must(t, err)
-	_, err = h.admin.ExecContext(h.ctx, `INSERT INTO resources.replays(key,data)
+	_, err = h.admin.Exec(h.ctx, `INSERT INTO resources.replays(key,data)
 		VALUES ('other-operation',jsonb_build_object('Result',jsonb_build_object('id',$1::text,'state','published')))`, old.ID)
+	must(t, err)
+	_, err = h.admin.Exec(h.ctx, `DROP TABLE resources.goose_db_version, resources.schema_migration_checksums`)
 	must(t, err)
 	for i := 0; i < 2; i++ {
 		must(t, postgres.Migrate(h.ctx, h.admin))
 	}
 	var hasCategory bool
-	must(t, h.admin.QueryRowContext(h.ctx, `SELECT data->'Result' ? 'category'
+	must(t, h.admin.QueryRow(h.ctx, `SELECT data->'Result' ? 'category'
 		FROM resources.replays WHERE key='other-operation'`).Scan(&hasCategory))
 	if hasCategory {
 		t.Fatal("migration wrote a complaint category into another operation result")
 	}
 	var category string
 	var revealsTarget bool
-	must(t, h.admin.QueryRowContext(h.ctx, `SELECT data#>>'{Result,category}', data->'Result' ?| ARRAY['resource_title','resource_id']
+	must(t, h.admin.QueryRow(h.ctx, `SELECT data#>>'{Result,category}', data->'Result' ?| ARRAY['resource_title','resource_id']
 		FROM resources.replays WHERE data#>>'{Result,id}'=$1 AND key<>'other-operation'`, old.ID).Scan(&category, &revealsTarget))
 	if category != "other" || revealsTarget {
 		t.Fatalf("unexpected migrated replay: category=%q, exposes target=%t", category, revealsTarget)

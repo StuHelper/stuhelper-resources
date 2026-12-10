@@ -101,10 +101,9 @@ func TestManagedResourceStateFailedJobFiltersCoverageListAndCourseDirectoryTree(
 	}
 
 	t.Run("old review failure", func(t *testing.T) {
-		result, err := h.admin.Exec(`UPDATE resources.jobs SET state='failed',data=jsonb_set(data,'{State}','"failed"') WHERE data->>'ResourceID'=$1 AND data->>'Kind'='review'`, failedItem.ID)
+		result, err := h.admin.Exec(context.Background(), `UPDATE resources.jobs SET state='failed',data=jsonb_set(data,'{State}','"failed"') WHERE data->>'ResourceID'=$1 AND data->>'Kind'='review'`, failedItem.ID)
 		must(t, err)
-		n, err := result.RowsAffected()
-		must(t, err)
+		n := result.RowsAffected()
 		if n != 1 {
 			t.Fatalf("updated %d review jobs", n)
 		}

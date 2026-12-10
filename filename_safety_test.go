@@ -1,6 +1,7 @@
 package resources_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	r "github.com/StuHelper/stuhelper-resources"
@@ -74,7 +75,7 @@ func TestAttachFileRejectsUnsafeFilenamesAndStreamPreservesDisposition(t *testin
 
 	// Defense-in-depth: if historical DB row contains a control character in filename,
 	// HTTP download/preview still emits a non-empty Content-Disposition header.
-	_, e = h.admin.Exec(`UPDATE resources.versions SET data=jsonb_set(data,'{Version,file,filename}',to_jsonb($1::text)) WHERE id=$2`, "legacy\tfile.pdf", published.Current.ID)
+	_, e = h.admin.Exec(context.Background(), `UPDATE resources.versions SET data=jsonb_set(data,'{Version,file,filename}',to_jsonb($1::text)) WHERE id=$2`, "legacy\tfile.pdf", published.Current.ID)
 	must(t, e)
 
 	handler, e := httpapi.New(h.s, authenticator{})

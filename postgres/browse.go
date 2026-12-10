@@ -2,112 +2,193 @@ package postgres
 
 import (
 	"encoding/json"
-	"fmt"
-	"strings"
 	"time"
 
+	sq "github.com/Masterminds/squirrel"
 	r "github.com/StuHelper/stuhelper-resources"
+	"github.com/StuHelper/stuhelper-resources/postgres/internal/db"
 )
 
-// Every browse/count path uses this predicate builder. All values are bound;
-// column names and SQL fragments are fixed module-owned strings.
-func resourceBrowseBase(f r.Filter, projection string) (string, []any) {
-	args := []any{}
-	bind := func(value any) string { args = append(args, value); return fmt.Sprintf("$%d", len(args)) }
+var psql = sq.StatementBuilder.PlaceholderFormat(sq.Dollar)
+
+func existsSubquery(b sq.SelectBuilder) sq.Sqlizer {
+	return b.Prefix("EXISTS(").Suffix(")")
+}
+
+func parenSubquery(b sq.SelectBuilder) sq.Sqlizer {
+	return b.Prefix("(").Suffix(")")
+}
+
+// resourceBrowseSelect builds the dynamic browse/count predicate using squirrel
+// with question-mark placeholders so outer CTE builders can compose and bind
+// every parameter in a single Dollar-formatted ToSql pass.
+func resourceBrowseSelect(f r.Filter, columns ...string) sq.SelectBuilder {
 	version := "r.active_id"
-	conditions := []string{}
 	if f.IncludeUnpublished {
 		version = "COALESCE(NULLIF(r.proposal_id,''),r.active_id)"
+	}
+	sb := sq.Select(columns...).
+		From("resources.records r").
+		Join("resources.versions v ON v.id = " + version)
+
+	if f.IncludeUnpublished {
+		// No publication state restriction for unpublished views.
 	} else if f.EntitledKey != "" {
-		ownerParam := bind(f.EntitledKey)
 		now := time.Now().UTC()
 		if f.EntitledNow != nil {
 			now = *f.EntitledNow
 		}
-		nowParam := bind(now)
-		conditions = append(conditions,
-			"r.active_id<>''",
-			"v.data->'Version'->>'state'='published'",
-			"COALESCE(v.data->>'ReferenceID','')<>''",
-			"r.school_id=ANY("+bind(f.AllowedSchools)+"::text[])",
-			"((r.state IN ('published','unlisted') AND EXISTS(SELECT 1 FROM resources.purchases p WHERE p.owner_key="+ownerParam+" AND p.resource_id=r.id AND p.data->>'revoked'='false')) OR (r.state='published' AND EXISTS(SELECT 1 FROM resources.grants g WHERE g.subject_key="+ownerParam+" AND g.resource_id=r.id AND COALESCE(g.data->'Grant'->>'revoked','false')<>'true' AND (g.data->'Grant'->>'expires_at' IS NULL OR (g.data->'Grant'->>'expires_at')::timestamptz>"+nowParam+"))))",
+		purchased := existsSubquery(
+			sq.Select("1").
+				From("resources.purchases p").
+				Where(sq.Eq{"p.owner_key": f.EntitledKey}).
+				Where("p.resource_id = r.id").
+				Where("p.data->>'revoked' = 'false'"),
 		)
+		granted := existsSubquery(
+			sq.Select("1").
+				From("resources.grants g").
+				Where(sq.Eq{"g.subject_key": f.EntitledKey}).
+				Where("g.resource_id = r.id").
+				Where("COALESCE(g.data->'Grant'->>'revoked', 'false') <> 'true'").
+				Where(sq.Expr("(g.data->'Grant'->>'expires_at' IS NULL OR (g.data->'Grant'->>'expires_at')::timestamptz > ?)", now)),
+		)
+		sb = sb.Where("r.active_id <> ''").
+			Where("v.data->'Version'->>'state' = 'published'").
+			Where("COALESCE(v.data->>'ReferenceID', '') <> ''").
+			Where(sq.Expr("r.school_id = ANY(?::text[])", f.AllowedSchools)).
+			Where(sq.Or{
+				sq.And{sq.Expr("r.state IN ('published','unlisted')"), purchased},
+				sq.And{sq.Eq{"r.state": "published"}, granted},
+			})
 	} else {
-		conditions = append(conditions, "r.state='published'", "v.data->'Version'->>'state'='published'")
+		sb = sb.Where("r.state = 'published'").
+			Where("v.data->'Version'->>'state' = 'published'")
 	}
+
 	if f.SchoolID != "" {
-		conditions = append(conditions, "r.school_id="+bind(f.SchoolID))
+		sb = sb.Where(sq.Eq{"r.school_id": f.SchoolID})
 	}
 	if f.State != "" {
-		conditions = append(conditions, "r.state="+bind(f.State))
+		sb = sb.Where(sq.Eq{"r.state": f.State})
 	}
 	if f.ProposalState != "" {
-		conditions = append(conditions, "r.proposal_id<>'' AND EXISTS(SELECT 1 FROM resources.versions pv WHERE pv.id=r.proposal_id AND pv.data->'Version'->>'state'="+bind(f.ProposalState)+")")
+		proposalExists := existsSubquery(
+			sq.Select("1").
+				From("resources.versions pv").
+				Where("pv.id = r.proposal_id").
+				Where(sq.Expr("pv.data->'Version'->>'state' = ?", f.ProposalState)),
+		)
+		sb = sb.Where("r.proposal_id <> ''").Where(proposalExists)
 	}
 	if f.FailedOnly {
-		conditions = append(conditions, "r.proposal_id<>'' AND EXISTS(SELECT 1 FROM resources.jobs j JOIN resources.versions pv ON pv.id=r.proposal_id WHERE j.state='failed' AND j.data->>'ResourceID'=r.id AND j.data->>'VersionID'=r.proposal_id AND j.data->>'Kind'=CASE pv.data->'Version'->>'state' WHEN 'pending' THEN 'review' WHEN 'preparing' THEN 'publish' END)")
+		failedExists := existsSubquery(
+			sq.Select("1").
+				From("resources.jobs j").
+				Join("resources.versions pv ON pv.id = r.proposal_id").
+				Where(sq.Eq{"j.state": "failed"}).
+				Where("j.data->>'ResourceID' = r.id").
+				Where("j.data->>'VersionID' = r.proposal_id").
+				Where("j.data->>'Kind' = CASE pv.data->'Version'->>'state' WHEN 'pending' THEN 'review' WHEN 'preparing' THEN 'publish' END"),
+		)
+		sb = sb.Where("r.proposal_id <> ''").Where(failedExists)
 	}
 	if f.OwnerKey != "" {
-		conditions = append(conditions, "r.owner_key="+bind(f.OwnerKey))
+		sb = sb.Where(sq.Eq{"r.owner_key": f.OwnerKey})
 	}
 	if f.CourseID != "" {
 		ids := f.CourseIDs
 		if len(ids) == 0 {
 			ids = []string{f.CourseID}
 		}
-		conditions = append(conditions, "v.data->'Version'->'metadata'->'associations'->>'course_id'=ANY("+bind(ids)+"::text[])")
+		sb = sb.Where(sq.Expr("v.data->'Version'->'metadata'->'associations'->>'course_id' = ANY(?::text[])", ids))
 	}
-	for _, field := range []struct{ column, value string }{{"category_id", f.CategoryID}, {"directory_id", f.DirectoryID}, {"access", f.Access}} {
-		if field.value != "" {
-			conditions = append(conditions, "v.data->'Version'->'metadata'->>'"+field.column+"'="+bind(field.value))
-		}
+	if f.CategoryID != "" {
+		sb = sb.Where(sq.Expr("v.data->'Version'->'metadata'->>'category_id' = ?", f.CategoryID))
 	}
-	for _, assoc := range []struct{ column, value string }{{"teacher_id", f.TeacherID}, {"term_id", f.TermID}} {
-		if assoc.value != "" {
-			conditions = append(conditions, "v.data->'Version'->'metadata'->'associations'->>'"+assoc.column+"'="+bind(assoc.value))
-		}
+	if f.DirectoryID != "" {
+		sb = sb.Where(sq.Expr("v.data->'Version'->'metadata'->>'directory_id' = ?", f.DirectoryID))
+	}
+	if f.Access != "" {
+		sb = sb.Where(sq.Expr("v.data->'Version'->'metadata'->>'access' = ?", f.Access))
+	}
+	if f.TeacherID != "" {
+		sb = sb.Where(sq.Expr("v.data->'Version'->'metadata'->'associations'->>'teacher_id' = ?", f.TeacherID))
+	}
+	if f.TermID != "" {
+		sb = sb.Where(sq.Expr("v.data->'Version'->'metadata'->'associations'->>'term_id' = ?", f.TermID))
 	}
 	if f.Tag != "" {
-		conditions = append(conditions, "COALESCE(v.data->'Version'->'metadata'->'tags','[]'::jsonb) @> jsonb_build_array("+bind(f.Tag)+"::text)")
+		sb = sb.Where(sq.Expr("COALESCE(v.data->'Version'->'metadata'->'tags', '[]'::jsonb) @> jsonb_build_array(?::text)", f.Tag))
 	}
 	if f.Query != "" {
-		p := bind(f.Query)
-		conditions = append(conditions, "(strpos(lower(v.data->'Version'->'metadata'->>'title'),lower("+p+"))>0 OR strpos(lower(v.data->'Version'->'metadata'->>'description'),lower("+p+"))>0)")
+		sb = sb.Where(sq.Expr(
+			"(strpos(lower(v.data->'Version'->'metadata'->>'title'), lower(?)) > 0 OR strpos(lower(v.data->'Version'->'metadata'->>'description'), lower(?)) > 0)",
+			f.Query, f.Query,
+		))
 	}
 	if f.FileType != "" {
-		param := bind(f.FileType)
-		conditions = append(conditions, `(lower(substring(v.data->'Version'->'file'->>'filename' from '\.([^.]+)$'))=`+param+`
-			OR EXISTS (SELECT FROM jsonb_array_elements(v.data->'Version'->'files') f
-				WHERE lower(substring(f->>'filename' from '\.([^.]+)$'))=`+param+`))`)
+		fileMatch := existsSubquery(
+			sq.Select("1").
+				From("jsonb_array_elements(v.data->'Version'->'files') f").
+				Where(sq.Expr(`lower(substring(f->>'filename' from '\.([^.]+)$')) = ?`, f.FileType)),
+		)
+		sb = sb.Where(sq.Or{
+			sq.Expr(`lower(substring(v.data->'Version'->'file'->>'filename' from '\.([^.]+)$')) = ?`, f.FileType),
+			fileMatch,
+		})
 	}
 	if len(f.Attributes) > 0 {
-		attrs, _ := json.Marshal(f.Attributes) // Value only contains JSON-native fields.
-		conditions = append(conditions, "COALESCE(v.data->'Version'->'metadata'->'attributes','{}'::jsonb) @> "+bind(string(attrs))+"::jsonb")
+		attrs, _ := json.Marshal(f.Attributes)
+		sb = sb.Where(sq.Expr("COALESCE(v.data->'Version'->'metadata'->'attributes', '{}'::jsonb) @> ?::jsonb", string(attrs)))
 	}
-	where := "TRUE"
-	if len(conditions) != 0 {
-		where = strings.Join(conditions, " AND ")
-	}
-	return "SELECT " + projection + " FROM resources.records r JOIN resources.versions v ON v.id=" + version + " WHERE " + where, args
+	return sb
 }
 
 func (t *transaction) Browse(f r.Filter) ([]r.Record, int64, error) {
-	base, args := resourceBrowseBase(f, "r.id,(v.data->'Version'->>'created_at')::timestamptz AS at")
-	bind := func(value any) string { args = append(args, value); return fmt.Sprintf("$%d", len(args)) }
-	cursor, order, pageOrder := `id COLLATE "C">`+bind(f.After), `id COLLATE "C"`, `page.id COLLATE "C"`
-	if f.Sort == "newest" {
-		// Replace the unused ID parameter instead of leaving an untyped bind.
-		args = args[:len(args)-1]
-		at := bind(f.CursorTime)
-		cursor = "(" + at + `::timestamptz IS NULL OR (at,id COLLATE "C")<(` + at + "," + bind(f.CursorID) + ` COLLATE "C"))`
-		order = `at DESC,id COLLATE "C" DESC`
-		pageOrder = `page.at DESC,page.id COLLATE "C" DESC`
+	baseSQL, baseArgs, err := resourceBrowseSelect(f, "r.id", "(v.data->'Version'->>'created_at')::timestamptz AS at").ToSql()
+	if err != nil {
+		return nil, 0, r.ErrUnavailable
 	}
-	query := "WITH matched AS MATERIALIZED (" + base + "), page AS (SELECT id,at FROM matched WHERE " + cursor + " ORDER BY " + order + " LIMIT " + bind(f.Limit+1) + ") " +
-		"SELECT COALESCE((SELECT jsonb_agg(jsonb_build_object('record',rec.data,'at',page.at) ORDER BY " + pageOrder + ") FROM page JOIN resources.records rec ON rec.id=page.id),'[]'::jsonb),(SELECT count(*) FROM matched)"
+	pageBuilder := sq.Select("id", "at").From("matched").Limit(uint64(f.Limit + 1))
+	pageOrder := `page.id COLLATE "C"`
+	if f.Sort == "newest" {
+		pageBuilder = pageBuilder.
+			Where(sq.Expr("(?::timestamptz IS NULL OR (at, id COLLATE \"C\") < (?::timestamptz, ?::text COLLATE \"C\"))", f.CursorTime, f.CursorTime, f.CursorID)).
+			OrderBy("at DESC", `id COLLATE "C" DESC`)
+		pageOrder = `page.at DESC, page.id COLLATE "C" DESC`
+	} else {
+		pageBuilder = pageBuilder.
+			Where(sq.Expr(`id COLLATE "C" > ?`, f.After)).
+			OrderBy(`id COLLATE "C"`)
+	}
+	pageSQL, pageArgs, err := pageBuilder.ToSql()
+	if err != nil {
+		return nil, 0, r.ErrUnavailable
+	}
+	cteArgs := make([]any, 0, len(baseArgs)+len(pageArgs))
+	cteArgs = append(cteArgs, baseArgs...)
+	cteArgs = append(cteArgs, pageArgs...)
+
+	pageRecordsExpr := sq.Select("jsonb_agg(jsonb_build_object('record', rec.data, 'at', page.at) ORDER BY " + pageOrder + ")").
+		From("page").
+		Join("resources.records rec ON rec.id = page.id").
+		Prefix("COALESCE((").
+		Suffix("), '[]'::jsonb)")
+	matchedCountExpr := parenSubquery(sq.Select("count(*)").From("matched"))
+
+	query, args, err := psql.Select().
+		Column(pageRecordsExpr).
+		Column(matchedCountExpr).
+		Prefix("WITH matched AS MATERIALIZED ("+baseSQL+"), page AS ("+pageSQL+")", cteArgs...).
+		ToSql()
+	if err != nil {
+		return nil, 0, r.ErrUnavailable
+	}
+
 	var raw []byte
 	var total int64
-	if err := t.tx.QueryRowContext(t.ctx, query, args...).Scan(&raw, &total); err != nil {
+	if err := t.tx.QueryRow(t.ctx, query, args...).Scan(&raw, &total); err != nil {
 		return nil, 0, safe(err)
 	}
 	var rows []struct {
@@ -132,89 +213,193 @@ func (t *transaction) ResourceCounts(f r.Filter, references map[string][]string)
 const maxResourceCountGroups = 100
 
 func (t *transaction) ResourceCountsWithGroup(f r.Filter, references map[string][]string, groupField *r.Field) (r.ResourceCounts, error) {
-	projection := "v.data->'Version'->'metadata'->'associations'->>'course_id' AS course_id"
-	base, args := resourceBrowseBase(f, projection)
-	bind := func(value any) string { args = append(args, value); return fmt.Sprintf("$%d", len(args)) }
-	if groupField != nil {
-		keyParam := bind(groupField.Key)
-		base = strings.Replace(base, "SELECT "+projection+" FROM ", "SELECT "+projection+", v.data->'Version'->'metadata'->'attributes'->("+keyParam+"::text) AS group_attr FROM ", 1)
-	}
 	refs, err := json.Marshal(references)
 	if err != nil {
 		return r.ResourceCounts{}, r.ErrInput
 	}
-	refsParam := bind(string(refs))
-	coursesJSON := "COALESCE((SELECT jsonb_agg(jsonb_build_object('course_id',key,'count',n) ORDER BY key COLLATE \"C\") FROM (SELECT req.key,COALESCE(sum(c.n),0) AS n FROM requested req " +
-		"LEFT JOIN counts c ON req.value ? c.course_id GROUP BY req.key) rows),'[]'::jsonb)"
-	if groupField == nil {
-		query := "WITH matched AS MATERIALIZED (" + base + "), counts AS (SELECT course_id,count(*) AS n FROM matched GROUP BY course_id), " +
-			"requested AS (SELECT key,value FROM jsonb_each(" + refsParam + "::jsonb)) SELECT jsonb_build_object('total',(SELECT count(*) FROM matched),'courses'," + coursesJSON + ")"
-		return read[r.ResourceCounts](t, query, args...)
+
+	cols := []string{"v.data->'Version'->'metadata'->'associations'->>'course_id' AS course_id"}
+	var extraBaseArgs []any
+	if groupField != nil {
+		cols = append(cols, "v.data->'Version'->'metadata'->'attributes'->(?::text) AS group_attr")
+		extraBaseArgs = append(extraBaseArgs, groupField.Key)
 	}
-	var groupsCTE, groupsOrder, ungroupedExpr string
+	baseBuilder := resourceBrowseSelect(f, cols...)
+	baseSQL, baseArgs, err := baseBuilder.ToSql()
+	if err != nil {
+		return r.ResourceCounts{}, r.ErrUnavailable
+	}
+	if len(extraBaseArgs) > 0 {
+		baseArgs = append(extraBaseArgs, baseArgs...)
+	}
+
+	countsCTESQL, _, err := sq.Select("course_id", "count(*) AS n").From("matched").GroupBy("course_id").ToSql()
+	if err != nil {
+		return r.ResourceCounts{}, r.ErrUnavailable
+	}
+	requestedCTESQL, requestedArgs, err := sq.Select("key", "value").From("jsonb_each(?::jsonb)").ToSql()
+	if err != nil {
+		return r.ResourceCounts{}, r.ErrUnavailable
+	}
+	_ = requestedArgs
+
+	courseRowsSub := sq.Select("req.key", "COALESCE(sum(c.n), 0) AS n").
+		From("requested req").
+		LeftJoin("counts c ON jsonb_exists(req.value, c.course_id)").
+		GroupBy("req.key")
+	coursesAggSQL, _, err := sq.Select(`jsonb_agg(jsonb_build_object('course_id', key, 'count', n) ORDER BY key COLLATE "C")`).
+		FromSelect(courseRowsSub, "rows").
+		Prefix("COALESCE((").
+		Suffix("), '[]'::jsonb)").
+		ToSql()
+	if err != nil {
+		return r.ResourceCounts{}, r.ErrUnavailable
+	}
+	totalSubSQL, _, err := parenSubquery(sq.Select("count(*)").From("matched")).ToSql()
+	if err != nil {
+		return r.ResourceCounts{}, r.ErrUnavailable
+	}
+
+	if groupField == nil {
+		cteArgs := append(append([]any{}, baseArgs...), string(refs))
+		query, args, err := psql.Select().
+			Column(sq.Expr("jsonb_build_object('total', "+totalSubSQL+", 'courses', "+coursesAggSQL+")")).
+			Prefix(
+				"WITH matched AS MATERIALIZED ("+baseSQL+"), counts AS ("+countsCTESQL+"), requested AS ("+requestedCTESQL+")",
+				cteArgs...,
+			).ToSql()
+		if err != nil {
+			return r.ResourceCounts{}, r.ErrUnavailable
+		}
+		var raw []byte
+		err = t.tx.QueryRow(t.ctx, query, args...).Scan(&raw)
+		return decodeOne[r.ResourceCounts](raw, err)
+	}
+
+	var groupsBuilder sq.SelectBuilder
+	var ungroupedBuilder sq.SelectBuilder
+	var groupsOrder string
 	switch groupField.Kind {
 	case "integer":
-		groupsCTE = "SELECT ((group_attr->>'number')::bigint)::text AS k, jsonb_build_object('number',(group_attr->>'number')::bigint) AS v, count(*) AS n, (group_attr->>'number')::bigint AS ord " +
-			"FROM matched WHERE group_attr IS NOT NULL AND group_attr ? 'number' AND jsonb_typeof(group_attr->'number')='number' GROUP BY (group_attr->>'number')::bigint"
+		groupsBuilder = sq.Select(
+			"((group_attr->>'number')::bigint)::text AS k",
+			"jsonb_build_object('number', (group_attr->>'number')::bigint) AS v",
+			"count(*) AS n",
+			"(group_attr->>'number')::bigint AS ord",
+		).From("matched").
+			Where("group_attr IS NOT NULL").
+			Where("jsonb_exists(group_attr, 'number')").
+			Where("jsonb_typeof(group_attr->'number') = 'number'").
+			GroupBy("(group_attr->>'number')::bigint")
 		groupsOrder = "ord DESC"
-		ungroupedExpr = "(SELECT count(*) FROM matched WHERE group_attr IS NULL OR NOT (group_attr ? 'number') OR jsonb_typeof(group_attr->'number')<>'number')"
+		ungroupedBuilder = sq.Select("count(*)").
+			From("matched").
+			Where("group_attr IS NULL OR NOT jsonb_exists(group_attr, 'number') OR jsonb_typeof(group_attr->'number') <> 'number'")
 	case "choice":
 		optionIDs := make([]string, 0, len(groupField.Options))
 		for _, opt := range groupField.Options {
 			optionIDs = append(optionIDs, opt.ID)
 		}
-		optParam := bind(optionIDs)
-		groupsCTE = "SELECT (group_attr->>'option') AS k, jsonb_build_object('option',group_attr->>'option') AS v, count(*) AS n, array_position(" + optParam + "::text[],group_attr->>'option') AS ord " +
-			"FROM matched WHERE group_attr->>'option' = ANY(" + optParam + "::text[]) GROUP BY (group_attr->>'option')"
+		groupsBuilder = sq.Select(
+			"(group_attr->>'option') AS k",
+			"jsonb_build_object('option', group_attr->>'option') AS v",
+			"count(*) AS n",
+		).Column(sq.Expr("array_position(?::text[], group_attr->>'option') AS ord", optionIDs)).
+			From("matched").
+			Where(sq.Expr("group_attr->>'option' = ANY(?::text[])", optionIDs)).
+			GroupBy("(group_attr->>'option')")
 		groupsOrder = `ord ASC NULLS LAST, k COLLATE "C" ASC`
-		ungroupedExpr = "(SELECT count(*) FROM matched WHERE (group_attr->>'option' = ANY(" + optParam + "::text[])) IS NOT TRUE)"
+		ungroupedBuilder = sq.Select("count(*)").
+			From("matched").
+			Where(sq.Expr("(group_attr->>'option' = ANY(?::text[])) IS NOT TRUE", optionIDs))
 	case "text":
-		groupsCTE = "SELECT (group_attr->>'text') AS k, jsonb_build_object('text',group_attr->>'text') AS v, count(*) AS n " +
-			"FROM matched WHERE COALESCE(group_attr->>'text','')<>'' GROUP BY (group_attr->>'text')"
+		groupsBuilder = sq.Select(
+			"(group_attr->>'text') AS k",
+			"jsonb_build_object('text', group_attr->>'text') AS v",
+			"count(*) AS n",
+		).From("matched").
+			Where("COALESCE(group_attr->>'text', '') <> ''").
+			GroupBy("(group_attr->>'text')")
 		groupsOrder = `k COLLATE "C" ASC`
-		ungroupedExpr = "(SELECT count(*) FROM matched WHERE COALESCE(group_attr->>'text','')='')"
+		ungroupedBuilder = sq.Select("count(*)").
+			From("matched").
+			Where("COALESCE(group_attr->>'text', '') = ''")
 	default:
 		return r.ResourceCounts{}, r.ErrInput
 	}
-	capacity := bind(maxResourceCountGroups)
-	lookahead := bind(maxResourceCountGroups + 1)
-	groupsAgg := "COALESCE((SELECT jsonb_agg(jsonb_build_object('key',k,'value',v,'count',n) ORDER BY " + groupsOrder +
-		") FROM (SELECT * FROM grouped ORDER BY " + groupsOrder + " LIMIT " + capacity + ") visible_groups),'[]'::jsonb)"
-	query := "WITH matched AS MATERIALIZED (" + base + "), counts AS (SELECT course_id,count(*) AS n FROM matched GROUP BY course_id), " +
-		"requested AS (SELECT key,value FROM jsonb_each(" + refsParam + "::jsonb)), grouped AS (SELECT * FROM (" + groupsCTE +
-		") candidates ORDER BY " + groupsOrder + " LIMIT " + lookahead + ") " +
-		"SELECT jsonb_build_object('total',(SELECT count(*) FROM matched),'courses'," + coursesJSON + ",'group_by'," + bind(groupField.Key) +
-		"::text,'groups'," + groupsAgg + ",'groups_truncated',(SELECT count(*)>" + capacity + " FROM grouped),'ungrouped_count'," + ungroupedExpr + ")"
-	return read[r.ResourceCounts](t, query, args...)
+
+	groupedCTESQL, groupedCTEArgs, err := sq.Select("*").
+		FromSelect(groupsBuilder, "candidates").
+		OrderBy(groupsOrder).
+		Limit(maxResourceCountGroups + 1).
+		ToSql()
+	if err != nil {
+		return r.ResourceCounts{}, r.ErrUnavailable
+	}
+
+	visibleGroupsSub := sq.Select("*").
+		From("grouped").
+		OrderBy(groupsOrder).
+		Limit(maxResourceCountGroups)
+	groupsAggSQL, groupsAggArgs, err := sq.Select("jsonb_agg(jsonb_build_object('key', k, 'value', v, 'count', n) ORDER BY "+groupsOrder+")").
+		FromSelect(visibleGroupsSub, "visible_groups").
+		Prefix("COALESCE((").
+		Suffix("), '[]'::jsonb)").
+		ToSql()
+	if err != nil {
+		return r.ResourceCounts{}, r.ErrUnavailable
+	}
+	truncatedSQL, truncatedArgs, err := parenSubquery(
+		sq.Select().Column(sq.Expr("count(*) > ?", maxResourceCountGroups)).From("grouped"),
+	).ToSql()
+	if err != nil {
+		return r.ResourceCounts{}, r.ErrUnavailable
+	}
+	ungroupedSQL, ungroupedArgs, err := parenSubquery(ungroupedBuilder).ToSql()
+	if err != nil {
+		return r.ResourceCounts{}, r.ErrUnavailable
+	}
+
+	cteArgs := make([]any, 0, len(baseArgs)+1+len(groupedCTEArgs))
+	cteArgs = append(cteArgs, baseArgs...)
+	cteArgs = append(cteArgs, string(refs))
+	cteArgs = append(cteArgs, groupedCTEArgs...)
+
+	selectArgs := make([]any, 0, 1+len(groupsAggArgs)+len(truncatedArgs)+len(ungroupedArgs))
+	selectArgs = append(selectArgs, groupField.Key)
+	selectArgs = append(selectArgs, groupsAggArgs...)
+	selectArgs = append(selectArgs, truncatedArgs...)
+	selectArgs = append(selectArgs, ungroupedArgs...)
+
+	query, args, err := psql.Select().
+		Column(sq.Expr(
+			"jsonb_build_object('total', "+totalSubSQL+", 'courses', "+coursesAggSQL+", 'group_by', ?::text, 'groups', "+groupsAggSQL+", 'groups_truncated', "+truncatedSQL+", 'ungrouped_count', "+ungroupedSQL+")",
+			selectArgs...,
+		)).
+		Prefix(
+			"WITH matched AS MATERIALIZED ("+baseSQL+"), counts AS ("+countsCTESQL+"), requested AS ("+requestedCTESQL+"), grouped AS ("+groupedCTESQL+")",
+			cteArgs...,
+		).ToSql()
+	if err != nil {
+		return r.ResourceCounts{}, r.ErrUnavailable
+	}
+	var raw []byte
+	err = t.tx.QueryRow(t.ctx, query, args...).Scan(&raw)
+	return decodeOne[r.ResourceCounts](raw, err)
 }
 
 func (t *transaction) OwnResourceSummary(owner string) (r.OwnResourceSummary, error) {
-	return read[r.OwnResourceSummary](t, `SELECT jsonb_build_object('resource_count',count(*),'published_count',count(*) FILTER(WHERE r.state='published'))
- FROM resources.records r JOIN resources.versions v ON v.id=COALESCE(NULLIF(r.proposal_id,''),r.active_id) WHERE r.owner_key=$1`, owner)
+	raw, err := t.q.OwnResourceSummary(t.ctx, owner)
+	return decodeOne[r.OwnResourceSummary](raw, err)
 }
 
 func (t *transaction) DuplicateResources(school string, courseIDs []string, sha256, ownerKey string, limit int) ([]r.DuplicateResource, error) {
-	return list[r.DuplicateResource](t, `SELECT jsonb_build_object(
- 'id', r.id,
- 'version_id', v.id,
- 'title', v.data->'Version'->'metadata'->>'title',
- 'category_id', v.data->'Version'->'metadata'->>'category_id',
- 'access', v.data->'Version'->'metadata'->>'access',
- 'filename', matched.file->>'filename',
- 'size', (matched.file->>'size')::bigint,
- 'owned', r.owner_key=$4,
- 'created_at', (v.data->'Version'->>'created_at')::timestamptz
-) FROM resources.records r JOIN resources.versions v ON v.id=r.active_id
- CROSS JOIN LATERAL (
-   SELECT file FROM jsonb_array_elements(COALESCE(v.data->'Version'->'files', jsonb_build_array(v.data->'Version'->'file')))
-     WITH ORDINALITY AS attachment(file, position)
-   WHERE file->>'sha256'=$2 ORDER BY position LIMIT 1
- ) matched
- WHERE r.school_id=$1 AND r.state='published'
- AND v.data->'Version'->>'state'='published'
- AND v.data->'Version'->'metadata'->'associations'->>'school_id'=$1
- AND (v.data->'Version'->'file'->>'sha256'=$2
-      OR v.data->'Version'->'files' @> jsonb_build_array(jsonb_build_object('sha256',$2::text)))
- AND v.data->'Version'->'metadata'->'associations'->>'course_id'=ANY($3::text[])
- ORDER BY (v.data->'Version'->>'created_at')::timestamptz DESC, r.id COLLATE "C" DESC LIMIT $5`, school, sha256, courseIDs, ownerKey, limit)
+	rows, err := t.q.DuplicateResources(t.ctx, db.DuplicateResourcesParams{
+		Column1: school,
+		Column2: sha256,
+		Column3: courseIDs,
+		Column4: ownerKey,
+		Limit:   int32(limit),
+	})
+	return decodeMany[r.DuplicateResource](rows, err)
 }

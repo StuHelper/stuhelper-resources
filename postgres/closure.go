@@ -1,55 +1,61 @@
 package postgres
 
-import r "github.com/StuHelper/stuhelper-resources"
+import (
+	r "github.com/StuHelper/stuhelper-resources"
+	"github.com/StuHelper/stuhelper-resources/postgres/internal/db"
+)
 
 func (t *transaction) CloseOwner(p r.Principal, id string) error {
-	if e := t.Lock("closure-owner:" + p.Key()); e != nil {
-		return e
+	if err := t.Lock("closure-owner:" + p.Key()); err != nil {
+		return err
 	}
-	_, e := t.tx.ExecContext(t.ctx, `INSERT INTO resources.closed_owners(owner_key,closure_id)VALUES($1,$2)ON CONFLICT(owner_key)DO NOTHING`, p.Key(), id)
-	if e != nil {
-		return safe(e)
+	if err := t.q.InsertClosedOwner(t.ctx, db.InsertClosedOwnerParams{
+		OwnerKey:  p.Key(),
+		ClosureID: id,
+	}); err != nil {
+		return safe(err)
 	}
-	var saved string
-	if e = t.tx.QueryRowContext(t.ctx, `SELECT closure_id FROM resources.closed_owners WHERE owner_key=$1`, p.Key()).Scan(&saved); e != nil {
-		return safe(e)
+	saved, err := t.q.GetClosedOwnerClosureID(t.ctx, p.Key())
+	if err != nil {
+		return safe(err)
 	}
 	if saved != id {
 		return r.ErrConflict
 	}
 	return nil
 }
+
 func (t *transaction) OwnerClosed(p r.Principal) (bool, error) {
 	if !p.Valid() {
 		return false, nil
 	}
-	if e := t.Lock("closure-owner:" + p.Key()); e != nil {
-		return false, e
+	if err := t.Lock("closure-owner:" + p.Key()); err != nil {
+		return false, err
 	}
-	var closed bool
-	if e := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT 1 FROM resources.closed_owners WHERE owner_key=$1)`, p.Key()).Scan(&closed); e != nil {
-		return false, safe(e)
-	}
-	return closed, nil
+	closed, err := t.q.ClosedOwnerExists(t.ctx, p.Key())
+	return closed, safe(err)
 }
+
 func (t *transaction) closedRecord(v r.Record) error {
-	if e := t.Lock("closure-owner:" + v.Owner.Key()); e != nil {
-		return e
+	if err := t.Lock("closure-owner:" + v.Owner.Key()); err != nil {
+		return err
 	}
-	var closed, newRecord bool
-	e := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT 1 FROM resources.closed_owners WHERE owner_key=$1),NOT EXISTS(SELECT 1 FROM resources.records WHERE id=$2)`, v.Owner.Key(), v.ID).Scan(&closed, &newRecord)
-	if e != nil {
-		return safe(e)
+	row, err := t.q.CheckClosedOwnerAndNewRecord(t.ctx, db.CheckClosedOwnerAndNewRecordParams{
+		OwnerKey: v.Owner.Key(),
+		ID:       v.ID,
+	})
+	if err != nil {
+		return safe(err)
 	}
-	if closed && newRecord {
+	if row.Closed && row.NewRecord {
 		return r.ErrDenied
 	}
 	return nil
 }
+
 func (t *transaction) IsClosedOwner(p r.Principal) (bool, error) {
-	var closed bool
-	e := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT 1 FROM resources.closed_owners WHERE owner_key=$1)`, p.Key()).Scan(&closed)
-	return closed, safe(e)
+	closed, err := t.q.ClosedOwnerExists(t.ctx, p.Key())
+	return closed, safe(err)
 }
 
 func (t *transaction) ClosedOwners(keys []string) (map[string]bool, error) {
@@ -57,17 +63,12 @@ func (t *transaction) ClosedOwners(keys []string) (map[string]bool, error) {
 	if len(keys) == 0 {
 		return out, nil
 	}
-	rows, e := t.tx.QueryContext(t.ctx, `SELECT owner_key FROM resources.closed_owners WHERE owner_key=ANY($1::text[])`, keys)
-	if e != nil {
-		return nil, safe(e)
+	rows, err := t.q.ClosedOwnersByKeys(t.ctx, keys)
+	if err != nil {
+		return nil, safe(err)
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var key string
-		if e = rows.Scan(&key); e != nil {
-			return nil, safe(e)
-		}
+	for _, key := range rows {
 		out[key] = true
 	}
-	return out, safe(rows.Err())
+	return out, nil
 }
