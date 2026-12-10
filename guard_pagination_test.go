@@ -10,7 +10,7 @@ import (
 
 func TestGuardResourceCursorsBoundDepthAndReadScope(t *testing.T) {
 	h := uiResourceFixture(t)
-	if _, err := h.db.ExecContext(h.ctx, `UPDATE resources.list_cursor_key SET key=key WHERE false`); err == nil {
+	if _, err := h.db.Exec(h.ctx, `UPDATE resources.list_cursor_key SET key=key WHERE false`); err == nil {
 		t.Fatal("resources runtime role can update list cursor key")
 	}
 	for i := range 102 {

@@ -143,6 +143,7 @@ func (s *Service) Get(ctx context.Context, p Principal, id string) (Resource, er
 	s = s.withRequestAuthority()
 	var r Record
 	var activeV, proposalV *VersionRecord
+	usePublishedCache := false
 	err := s.repo.Transaction(ctx, func(tx Transaction) error {
 		var e error
 		r, e = tx.Record(id)
@@ -150,11 +151,15 @@ func (s *Service) Get(ctx context.Context, p Principal, id string) (Resource, er
 			return e
 		}
 		if r.ActiveID != "" {
-			v, e := tx.Version(r.ActiveID)
-			if e != nil {
-				return e
+			if s.caches != nil && r.State == "published" && r.ProposalID == "" {
+				usePublishedCache = true
+			} else {
+				v, e := tx.Version(r.ActiveID)
+				if e != nil {
+					return e
+				}
+				activeV = &v
 			}
-			activeV = &v
 		}
 		if r.ProposalID != "" {
 			if activeV != nil && r.ProposalID == activeV.Version.ID {
@@ -172,6 +177,23 @@ func (s *Service) Get(ctx context.Context, p Principal, id string) (Resource, er
 	})
 	if err != nil {
 		return Resource{}, err
+	}
+	if usePublishedCache {
+		// Load immutable published versions outside the request transaction so
+		// ReadThroughCache's detached singleflight loader owns its own tx lifetime.
+		v, err := s.caches.publishedVersions.Get(ctx, r.ActiveID, func(loadCtx context.Context) (VersionRecord, error) {
+			var loaded VersionRecord
+			txErr := s.repo.Transaction(loadCtx, func(tx Transaction) error {
+				var e error
+				loaded, e = tx.Version(r.ActiveID)
+				return e
+			})
+			return loaded, txErr
+		})
+		if err != nil {
+			return Resource{}, err
+		}
+		activeV = &v
 	}
 	return s.evaluatePreloadedRecord(ctx, p, r, activeV, proposalV, nil, nil, false, true)
 }

@@ -3,9 +3,9 @@ package resources_test
 import (
 	"context"
 	"crypto/rand"
-	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"os"
 	"slices"
 	"strings"
@@ -39,37 +39,42 @@ func newUTF8CollationFixture(t *testing.T) *fixture {
 	if dsn == "" {
 		t.Skip("isolated PostgreSQL required")
 	}
-	control, err := sql.Open("pgx", dsn)
+	ctx := context.Background()
+	control, err := pgxpool.New(ctx, dsn)
 	must(t, err)
 	var b [8]byte
 	_, err = rand.Read(b[:])
 	must(t, err)
 	name := "resources_utf8_" + hex.EncodeToString(b[:])
 	role := name + "_runtime"
-	_, err = control.Exec(`CREATE DATABASE ` + name + ` TEMPLATE template0 LOCALE_PROVIDER icu ICU_LOCALE 'en-US' ENCODING 'UTF8'`)
+	_, err = control.Exec(ctx, `CREATE DATABASE `+name+` TEMPLATE template0 LOCALE_PROVIDER icu ICU_LOCALE 'en-US' ENCODING 'UTF8'`)
 	must(t, err)
-	admin, err := sql.Open("pgx", dsn+" dbname="+name)
+	admin, err := pgxpool.New(ctx, dsn+" dbname="+name)
 	must(t, err)
-	_, err = admin.Exec(rp.Schema)
-	must(t, err)
-	_, err = admin.Exec(fmt.Sprintf(`CREATE ROLE %s LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+	must(t, rp.MigrateSchema(ctx, admin))
+	_, err = admin.Exec(ctx, fmt.Sprintf(`CREATE ROLE %s LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
  GRANT USAGE ON SCHEMA resources TO %s; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA resources TO %s;
- REVOKE UPDATE,DELETE ON resources.audit,resources.replays,resources.category_revisions,resources.inbox,resources.upload_policy_revisions,resources.upload_purpose_revisions FROM %[4]s;
- REVOKE INSERT,UPDATE,DELETE ON resources.list_cursor_key FROM %[4]s;
- REVOKE ALL ON SCHEMA public FROM PUBLIC;`, role, role, role, role))
+ GRANT USAGE ON ALL SEQUENCES IN SCHEMA resources TO %s;
+ REVOKE UPDATE,DELETE ON resources.audit,resources.replays,resources.category_revisions,resources.upload_policy_revisions,resources.upload_purpose_revisions FROM %[5]s;
+ REVOKE INSERT,UPDATE,DELETE ON resources.list_cursor_key FROM %[5]s;
+ REVOKE INSERT,UPDATE,DELETE,TRUNCATE ON resources.goose_db_version,resources.schema_migration_checksums FROM PUBLIC,%[5]s;
+ REVOKE DELETE,TRUNCATE ON resources.outbox_events,resources.inbox_revisions FROM PUBLIC,%[5]s;
+ REVOKE UPDATE,DELETE,TRUNCATE ON resources.inbox_receipts FROM PUBLIC,%[5]s;
+ GRANT EXECUTE ON FUNCTION resources.prune_delivered_outbox(timestamptz,integer) TO %[5]s;
+ REVOKE ALL ON SCHEMA public FROM PUBLIC;`, role, role, role, role, role))
 	must(t, err)
-	db, err := sql.Open("pgx", dsn+" dbname="+name+" user="+role)
+	db, err := pgxpool.New(ctx, dsn+" dbname="+name+" user="+role)
 	must(t, err)
 	t.Cleanup(func() {
 		db.Close()
 		admin.Close()
-		_, _ = control.Exec(`DROP DATABASE ` + name + ` WITH (FORCE)`)
-		_, _ = control.Exec(`DROP ROLE ` + role)
+		_, _ = control.Exec(ctx, `DROP DATABASE `+name+` WITH (FORCE)`)
+		_, _ = control.Exec(ctx, `DROP ROLE `+role)
 		control.Close()
 	})
 
 	// Confirm the database default collation differs from ASCII C byte order.
-	rows, err := admin.Query(`SELECT x FROM unnest(ARRAY['CS_101','course-1','cs-101']) x ORDER BY x`)
+	rows, err := admin.Query(ctx, `SELECT x FROM unnest(ARRAY['CS_101','course-1','cs-101']) x ORDER BY x`)
 	must(t, err)
 	var defaultOrder []string
 	for rows.Next() {
@@ -83,7 +88,7 @@ func newUTF8CollationFixture(t *testing.T) *fixture {
 	}
 
 	h := &fixture{
-		repo:       &rp.Repository{DB: db},
+		repo:       &rp.Repository{Pool: db},
 		db:         db,
 		admin:      admin,
 		clock:      &testClock{t: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)},

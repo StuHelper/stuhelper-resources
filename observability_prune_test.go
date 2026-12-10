@@ -67,7 +67,7 @@ func TestRequestIDCorrelationOperationalReadinessStatsAndBoundedPruning(t *testi
 
 	// 2. Readiness probe & OperationalStats.
 	must(t, h.s.Ready(h.ctx))
-	if err := (&rp.Repository{DB: h.admin}).Ready(h.ctx); !errors.Is(err, r.ErrDenied) {
+	if err := (&rp.Repository{Pool: h.admin}).Ready(h.ctx); !errors.Is(err, r.ErrDenied) {
 		t.Fatalf("admin role accepted by Ready: %v", err)
 	}
 
@@ -104,9 +104,9 @@ func TestRequestIDCorrelationOperationalReadinessStatsAndBoundedPruning(t *testi
 	must(t, h.repo.ConfirmOutbox(h.ctx, pendingEvents[1].ID))
 	oldSent := h.clock.Now().Add(-48 * time.Hour)
 	newSent := h.clock.Now()
-	_, err = h.db.Exec(`UPDATE resources.outbox SET sent_at=$1 WHERE id=$2`, oldSent, pendingEvents[0].ID)
+	_, err = h.db.Exec(context.Background(), `UPDATE resources.outbox_events SET sent_at=$1 WHERE payload->>'id'=$2`, oldSent, pendingEvents[0].ID)
 	must(t, err)
-	_, err = h.db.Exec(`UPDATE resources.outbox SET sent_at=$1 WHERE id=$2`, newSent, pendingEvents[1].ID)
+	_, err = h.db.Exec(context.Background(), `UPDATE resources.outbox_events SET sent_at=$1 WHERE payload->>'id'=$2`, newSent, pendingEvents[1].ID)
 	must(t, err)
 
 	prunedOutbox, err := h.repo.PruneOutbox(h.ctx, h.clock.Now().Add(-24*time.Hour), 1)
@@ -115,7 +115,7 @@ func TestRequestIDCorrelationOperationalReadinessStatsAndBoundedPruning(t *testi
 		t.Fatalf("expected 1 pruned outbox row, got %d", prunedOutbox)
 	}
 	var stillThere int
-	must(t, h.db.QueryRow(`SELECT count(*) FROM resources.outbox WHERE id=$1`, pendingEvents[1].ID).Scan(&stillThere))
+	must(t, h.db.QueryRow(context.Background(), `SELECT count(*) FROM resources.outbox_events WHERE payload->>'id'=$1`, pendingEvents[1].ID).Scan(&stillThere))
 	if stillThere != 1 {
 		t.Fatal("recent confirmed outbox row was pruned")
 	}
@@ -145,7 +145,7 @@ func TestRequestIDCorrelationOperationalReadinessStatsAndBoundedPruning(t *testi
 		t.Fatalf("expected 1 expired submission limit pruned, got %d", prunedLimits)
 	}
 	var remainingLimits int
-	must(t, h.db.QueryRow(`SELECT count(*) FROM resources.submission_limits`).Scan(&remainingLimits))
+	must(t, h.db.QueryRow(context.Background(), `SELECT count(*) FROM resources.submission_limits`).Scan(&remainingLimits))
 	if remainingLimits != 1 {
 		t.Fatalf("active submission limit window was pruned: remaining=%d", remainingLimits)
 	}
@@ -173,14 +173,16 @@ func TestPruningUsesCompletionTimeAndSkipsRenewingWindows(t *testing.T) {
 	t.Run("existing completed job", func(t *testing.T) {
 		h := newFixture(t)
 		queued := h.clock.Now().Add(-48 * time.Hour)
-		_, err := h.admin.Exec(`INSERT INTO resources.jobs(id,state,available_at,lease_until,data) VALUES('legacy-done','done',$1,$1,'{}')`, queued)
+		_, err := h.admin.Exec(context.Background(), `INSERT INTO resources.jobs(id,state,available_at,lease_until,data) VALUES('legacy-done','done',$1,$1,'{}')`, queued)
+		must(t, err)
+		_, err = h.admin.Exec(context.Background(), `DROP TABLE resources.goose_db_version, resources.schema_migration_checksums`)
 		must(t, err)
 		must(t, rp.Migrate(h.ctx, h.admin))
 		var completed time.Time
-		must(t, h.admin.QueryRow(`SELECT completed_at FROM resources.jobs WHERE id='legacy-done'`).Scan(&completed))
+		must(t, h.admin.QueryRow(context.Background(), `SELECT completed_at FROM resources.jobs WHERE id='legacy-done'`).Scan(&completed))
 		must(t, rp.Migrate(h.ctx, h.admin))
 		var again time.Time
-		must(t, h.admin.QueryRow(`SELECT completed_at FROM resources.jobs WHERE id='legacy-done'`).Scan(&again))
+		must(t, h.admin.QueryRow(context.Background(), `SELECT completed_at FROM resources.jobs WHERE id='legacy-done'`).Scan(&again))
 		if !again.Equal(completed) {
 			t.Fatal("migration reset completion time")
 		}
@@ -198,12 +200,12 @@ func TestPruningUsesCompletionTimeAndSkipsRenewingWindows(t *testing.T) {
 	t.Run("renewing window", func(t *testing.T) {
 		h := newFixture(t)
 		now := h.clock.Now()
-		_, err := h.db.Exec(`INSERT INTO resources.submission_limits(owner_key,started_at,used) VALUES('renewing',$1,1)`, now.Add(-time.Hour))
+		_, err := h.db.Exec(context.Background(), `INSERT INTO resources.submission_limits(owner_key,started_at,used) VALUES('renewing',$1,1)`, now.Add(-time.Hour))
 		must(t, err)
-		tx, err := h.db.Begin()
+		tx, err := h.db.Begin(h.ctx)
 		must(t, err)
-		defer tx.Rollback()
-		_, err = tx.Exec(`UPDATE resources.submission_limits SET started_at=$1,used=1 WHERE owner_key='renewing'`, now)
+		defer func() { _ = tx.Rollback(h.ctx) }()
+		_, err = tx.Exec(h.ctx, `UPDATE resources.submission_limits SET started_at=$1,used=1 WHERE owner_key='renewing'`, now)
 		must(t, err)
 		ctx, cancel := context.WithTimeout(h.ctx, 2*time.Second)
 		defer cancel()
@@ -212,9 +214,9 @@ func TestPruningUsesCompletionTimeAndSkipsRenewingWindows(t *testing.T) {
 		if removed != 0 {
 			t.Fatalf("renewing window removed: %d", removed)
 		}
-		must(t, tx.Commit())
+		must(t, tx.Commit(h.ctx))
 		var used int
-		must(t, h.db.QueryRow(`SELECT used FROM resources.submission_limits WHERE owner_key='renewing' AND started_at=$1`, now).Scan(&used))
+		must(t, h.db.QueryRow(context.Background(), `SELECT used FROM resources.submission_limits WHERE owner_key='renewing' AND started_at=$1`, now).Scan(&used))
 		if used != 1 {
 			t.Fatalf("renewed count=%d", used)
 		}

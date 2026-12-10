@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	resources "github.com/StuHelper/stuhelper-resources"
 	rp "github.com/StuHelper/stuhelper-resources/postgres"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"io"
 	"os"
 	"strings"
@@ -213,7 +213,7 @@ func (m *moderation) Request(_ context.Context, key string, in resources.Request
 type fixture struct {
 	s          *resources.Service
 	repo       *rp.Repository
-	db, admin  *sql.DB
+	db, admin  *pgxpool.Pool
 	clock      *testClock
 	auth       *authority
 	catalog    *catalog
@@ -235,44 +235,51 @@ func newFixture(t *testing.T) *fixture {
 	if dsn == "" {
 		t.Skip("isolated PostgreSQL required")
 	}
-	control, e := sql.Open("pgx", dsn)
+	ctx := context.Background()
+	control, e := pgxpool.New(ctx, dsn)
 	must(t, e)
 	var b [8]byte
 	_, e = rand.Read(b[:])
 	must(t, e)
 	name := "resources_test_" + hex.EncodeToString(b[:])
 	role := name + "_runtime"
-	_, e = control.Exec(`CREATE DATABASE ` + name)
+	_, e = control.Exec(ctx, `CREATE DATABASE `+name)
 	must(t, e)
-	admin, e := sql.Open("pgx", dsn+" dbname="+name)
+	admin, e := pgxpool.New(ctx, dsn+" dbname="+name)
 	must(t, e)
-	_, e = admin.Exec(rp.Schema)
-	must(t, e)
-	_, e = admin.Exec(fmt.Sprintf(`CREATE ROLE %s LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+	must(t, rp.MigrateSchema(ctx, admin))
+	_, e = admin.Exec(ctx, fmt.Sprintf(`CREATE ROLE %s LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
  GRANT USAGE ON SCHEMA resources TO %s; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA resources TO %s;
- REVOKE UPDATE,DELETE ON resources.audit,resources.replays,resources.category_revisions,resources.inbox,resources.upload_policy_revisions,resources.upload_purpose_revisions FROM %[4]s;
- REVOKE INSERT,UPDATE,DELETE ON resources.list_cursor_key FROM %[4]s;
- REVOKE ALL ON SCHEMA public FROM PUBLIC; CREATE SCHEMA foreign_module; CREATE TABLE foreign_module.private (id text); REVOKE ALL ON SCHEMA foreign_module FROM PUBLIC;`, role, role, role, role))
+ GRANT USAGE ON ALL SEQUENCES IN SCHEMA resources TO %s;
+ REVOKE UPDATE,DELETE ON resources.audit,resources.replays,resources.category_revisions,resources.upload_policy_revisions,resources.upload_purpose_revisions FROM %[5]s;
+ REVOKE INSERT,UPDATE,DELETE ON resources.list_cursor_key FROM %[5]s;
+ REVOKE INSERT,UPDATE,DELETE,TRUNCATE ON resources.goose_db_version,resources.schema_migration_checksums FROM PUBLIC,%[5]s;
+ REVOKE DELETE,TRUNCATE ON resources.outbox_events,resources.inbox_revisions FROM PUBLIC,%[5]s;
+ REVOKE UPDATE,DELETE,TRUNCATE ON resources.inbox_receipts FROM PUBLIC,%[5]s;
+ GRANT EXECUTE ON FUNCTION resources.prune_delivered_outbox(timestamptz,integer) TO %[5]s;
+ REVOKE ALL ON SCHEMA public FROM PUBLIC; CREATE SCHEMA foreign_module; CREATE TABLE foreign_module.private (id text); REVOKE ALL ON SCHEMA foreign_module FROM PUBLIC;`, role, role, role, role, role))
 	must(t, e)
-	db, e := sql.Open("pgx", dsn+" dbname="+name+" user="+role)
+	dbCfg, e := pgxpool.ParseConfig(dsn + " dbname=" + name + " user=" + role)
 	must(t, e)
-	db.SetMaxOpenConns(12)
+	dbCfg.MaxConns = 12
+	db, e := pgxpool.NewWithConfig(ctx, dbCfg)
+	must(t, e)
 	t.Cleanup(func() {
 		db.Close()
 		admin.Close()
-		_, e := control.Exec(`DROP DATABASE ` + name + ` WITH (FORCE)`)
+		_, e := control.Exec(ctx, `DROP DATABASE `+name+` WITH (FORCE)`)
 		if e != nil {
 			t.Error(e)
 		}
-		_, e = control.Exec(`DROP ROLE ` + role)
+		_, e = control.Exec(ctx, `DROP ROLE `+role)
 		if e != nil {
 			t.Error(e)
 		}
 		control.Close()
 	})
-	h := &fixture{repo: &rp.Repository{DB: db}, db: db, admin: admin, clock: &testClock{t: time.Date(2026, 10, 28, 0, 0, 0, 0, time.UTC)}, auth: &authority{deny: map[string]bool{}}, catalog: &catalog{}, files: &files{items: map[string]resources.FileEvidence{}, refs: map[string]string{}, released: map[string]bool{}}, moderation: &moderation{items: map[string]resources.ReviewSubmission{}}, ctx: context.Background()}
+	h := &fixture{repo: rp.New(db), db: db, admin: admin, clock: &testClock{t: time.Date(2026, 10, 28, 0, 0, 0, 0, time.UTC)}, auth: &authority{deny: map[string]bool{}}, catalog: &catalog{}, files: &files{items: map[string]resources.FileEvidence{}, refs: map[string]string{}, released: map[string]bool{}}, moderation: &moderation{items: map[string]resources.ReviewSubmission{}}, ctx: ctx}
 	must(t, h.repo.CheckRuntime(h.ctx))
-	if e := (&rp.Repository{DB: admin}).CheckRuntime(h.ctx); !errors.Is(e, resources.ErrDenied) {
+	if e := rp.New(admin).CheckRuntime(h.ctx); !errors.Is(e, resources.ErrDenied) {
 		t.Fatal("migration identity accepted", e)
 	}
 	h.cfg = resources.Config{Clock: h.clock.Now, Terms: resources.Terms{Version: "fixture-v1", Digest: strings.Repeat("a", 64), URL: "https://example.invalid/terms"}, AllowedTypes: []string{"application/pdf"}, MaxFileSize: 100, MaxPackageBytes: 100, MaxPackageFiles: 2, MaxPackageParts: 3, MaxDirectoryDepth: 3, MaxRecords: 1000, MaxOperations: 10000, MaxJobs: 1000, OperationTimeout: time.Second, PackageTTL: time.Hour, Lease: time.Minute, MaxAttempts: 3}
@@ -466,7 +473,7 @@ func TestConcurrentIdempotencyAndChangedPayload(t *testing.T) {
 		}
 	}
 	var count int
-	must(t, h.admin.QueryRow(`SELECT count(*) FROM resources.records`).Scan(&count))
+	must(t, h.admin.QueryRow(context.Background(), `SELECT count(*) FROM resources.records`).Scan(&count))
 	if count != 1 {
 		t.Fatal(count)
 	}
@@ -474,7 +481,7 @@ func TestConcurrentIdempotencyAndChangedPayload(t *testing.T) {
 	if _, e := h.s.CreateDraft(h.ctx, uploader, "same", input); !errors.Is(e, resources.ErrConflict) {
 		t.Fatal(e)
 	}
-	must(t, h.admin.QueryRow(`SELECT count(*) FROM resources.audit`).Scan(&count))
+	must(t, h.admin.QueryRow(context.Background(), `SELECT count(*) FROM resources.audit`).Scan(&count))
 	if count != 2 {
 		t.Fatal("duplicate audit", count)
 	}
@@ -631,17 +638,17 @@ func TestAmbiguousPublicationRecoveryAndRetryBudget(t *testing.T) {
 func TestDatabaseIsolationAndAtomicAudit(t *testing.T) {
 	h := newFixture(t)
 	for _, query := range []string{`SELECT * FROM foreign_module.private`, `CREATE TABLE resources.forbidden(id text)`, `UPDATE resources.audit SET data='{}'`, `DELETE FROM resources.replays`, `UPDATE resources.category_revisions SET data='{}'`, `DELETE FROM resources.upload_policy_revisions`, `DELETE FROM resources.upload_purpose_revisions`} {
-		if _, e := h.db.Exec(query); e == nil {
+		if _, e := h.db.Exec(context.Background(), query); e == nil {
 			t.Fatalf("runtime escaped privileges: %s", query)
 		}
 	}
-	_, e := h.admin.Exec(`ALTER TABLE resources.outbox ADD CONSTRAINT fixture_reject CHECK(false) NOT VALID`)
+	_, e := h.admin.Exec(context.Background(), `ALTER TABLE resources.outbox_events ADD CONSTRAINT fixture_reject CHECK(false) NOT VALID`)
 	must(t, e)
 	if _, e = h.s.CreateDraft(h.ctx, uploader, "rollback", resources.DraftWrite{Metadata: metadata("public")}); e == nil {
 		t.Fatal("outbox failure accepted")
 	}
 	var count int
-	must(t, h.admin.QueryRow(`SELECT count(*) FROM resources.records`).Scan(&count))
+	must(t, h.admin.QueryRow(context.Background(), `SELECT count(*) FROM resources.records`).Scan(&count))
 	if count != 0 {
 		t.Fatal("business record survived audit/outbox rollback")
 	}
@@ -844,7 +851,7 @@ func TestComplaintQuotaPreservesIdempotencyAndRejectsBeforeWriting(t *testing.T)
 		t.Fatal("quota bypassed", e)
 	}
 	var n int
-	must(t, h.db.QueryRow(`SELECT count(*) FROM resources.requests`).Scan(&n))
+	must(t, h.db.QueryRow(context.Background(), `SELECT count(*) FROM resources.requests`).Scan(&n))
 	if n != 10 {
 		t.Fatal("rejected complaint persisted", n)
 	}

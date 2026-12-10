@@ -152,23 +152,26 @@ func TestBatchQueriesRequestAuthReuseAndVersionIndexes(t *testing.T) {
 		h.auth.set("discover", true)
 		defer h.auth.set("discover", false)
 		var role string
-		must(t, h.db.QueryRow("SELECT current_user").Scan(&role))
-		_, err := h.admin.Exec("REVOKE SELECT ON resources.purchases FROM " + role)
+		must(t, h.db.QueryRow(context.Background(), "SELECT current_user").Scan(&role))
+		_, err := h.admin.Exec(context.Background(), "REVOKE SELECT ON resources.purchases FROM "+role)
 		must(t, err)
-		defer func() { _, err := h.admin.Exec("GRANT SELECT ON resources.purchases TO " + role); must(t, err) }()
+		defer func() {
+			_, err := h.admin.Exec(context.Background(), "GRANT SELECT ON resources.purchases TO "+role)
+			must(t, err)
+		}()
 		_, err = h.s.Get(h.ctx, reader, ids[0])
 		if !errors.Is(err, r.ErrDenied) {
 			t.Fatalf("denied details depended on entitlement facts: %v", err)
 		}
 	})
 	t.Run("attributes index serves browse predicate", func(t *testing.T) {
-		tx, err := h.db.Begin()
+		tx, err := h.db.Begin(h.ctx)
 		must(t, err)
-		defer tx.Rollback()
-		_, err = tx.Exec("SET LOCAL enable_seqscan = off")
+		defer func() { _ = tx.Rollback(h.ctx) }()
+		_, err = tx.Exec(h.ctx, "SET LOCAL enable_seqscan = off")
 		must(t, err)
 		var plan string
-		must(t, tx.QueryRow(`EXPLAIN (FORMAT JSON) SELECT id FROM resources.versions v WHERE COALESCE(v.data->'Version'->'metadata'->'attributes','{}'::jsonb) @> '{"year":{"number":2025}}'::jsonb`).Scan(&plan))
+		must(t, tx.QueryRow(h.ctx, `EXPLAIN (FORMAT JSON) SELECT id FROM resources.versions v WHERE COALESCE(v.data->'Version'->'metadata'->'attributes','{}'::jsonb) @> '{"year":{"number":2025}}'::jsonb`).Scan(&plan))
 		if !strings.Contains(plan, `"Index Name": "resources_versions_attributes"`) {
 			t.Fatalf("no attribute index in plan: %s", plan)
 		}
@@ -182,7 +185,7 @@ func TestBatchQueriesRequestAuthReuseAndVersionIndexes(t *testing.T) {
 		"resources_versions_attributes",
 	} {
 		var exists bool
-		must(t, h.admin.QueryRow(`SELECT EXISTS(SELECT 1 FROM pg_indexes WHERE schemaname='resources' AND tablename='versions' AND indexname=$1)`, idx).Scan(&exists))
+		must(t, h.admin.QueryRow(context.Background(), `SELECT EXISTS(SELECT 1 FROM pg_indexes WHERE schemaname='resources' AND tablename='versions' AND indexname=$1)`, idx).Scan(&exists))
 		if !exists {
 			t.Fatalf("missing index %s on resources.versions", idx)
 		}

@@ -19,7 +19,7 @@ func TestGuardGroupCountsBoundsReturnedGroups(t *testing.T) {
 		GroupBy: "label",
 	})
 	must(t, err)
-	_, err = h.admin.ExecContext(h.ctx, `
+	_, err = h.admin.Exec(h.ctx, `
 INSERT INTO resources.records(id,owner_key,school_id,state,active_id,proposal_id,data)
  SELECT 'guard-'||i,'synthetic','school','published','guard-version-'||i,'','{}'
  FROM generate_series(0,102) AS rows(i);

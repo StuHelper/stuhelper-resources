@@ -7,6 +7,8 @@ import (
 	"io"
 	"slices"
 	"time"
+
+	"github.com/StuHelper/stuhelper-platform/transport"
 )
 
 func (s *Service) PutDirectory(ctx context.Context, p Principal, id, key string, in DirectoryWrite) (Directory, error) {
@@ -84,6 +86,9 @@ func (s *Service) PutDirectory(ctx context.Context, p Principal, id, key string,
 		}
 		return out, nil
 	}, &out)
+	if e == nil {
+		s.invalidateDirectoryCache(in.SchoolID)
+	}
 	return out, e
 }
 func directoryDepth(tx Transaction, school, id string, seen map[string]bool, budget *int) (int, error) {
@@ -150,89 +155,114 @@ func visibleSchoolParent(tx Transaction, school, id string, depth int, cache map
 	return visible, err
 }
 
-func (s *Service) CourseDirectoryTree(ctx context.Context, p Principal, school, course string) (DirectoryPage, error) {
-	out := DirectoryPage{Items: []Directory{}}
+func (s *Service) courseDirectoryTreeCached(ctx context.Context, p Principal, school, course string) (cachedDirTreePage, error) {
 	if !validID(school) || !validID(course) {
-		return out, ErrInput
+		return cachedDirTreePage{}, ErrInput
 	}
 	isManager := false
 	if e := s.auth(ctx, p, "directories.manage", school); e == nil {
 		isManager = true
 	} else if !denied(e) {
-		return out, e
+		return cachedDirTreePage{}, e
 	} else if e = s.auth(ctx, p, "discover", school); e != nil {
-		return out, e
+		return cachedDirTreePage{}, e
 	}
-	var all []Directory
-	byID := map[string]Directory{}
-	visibleParents := map[string]bool{}
-	work, cancel := context.WithTimeout(ctx, s.cfg.OperationTimeout)
-	defer cancel()
-	e := s.repo.Transaction(work, func(tx Transaction) error {
-		port, ok := tx.(CourseTreeTransaction)
-		if !ok {
-			return ErrUnavailable
-		}
-		var err error
-		all, err = port.CourseDirectories(school, course, 501)
-		if err != nil {
-			return err
-		}
-		if len(all) > 500 {
-			return ErrCapacity
-		}
-		for _, d := range all {
-			byID[d.ID] = d
-		}
-		if !isManager {
+	load := func(loadCtx context.Context) (cachedDirTreePage, error) {
+		page := DirectoryPage{Items: []Directory{}}
+		var all []Directory
+		byID := map[string]Directory{}
+		visibleParents := map[string]bool{}
+		work, cancel := context.WithTimeout(loadCtx, s.cfg.OperationTimeout)
+		defer cancel()
+		err := s.repo.Transaction(work, func(tx Transaction) error {
+			port, ok := tx.(CourseTreeTransaction)
+			if !ok {
+				return ErrUnavailable
+			}
+			var txErr error
+			all, txErr = port.CourseDirectories(school, course, 501)
+			if txErr != nil {
+				return txErr
+			}
+			if len(all) > 500 {
+				return ErrCapacity
+			}
 			for _, d := range all {
-				if _, local := byID[d.ParentID]; d.Enabled && d.ParentID != "" && !local {
-					if _, err := visibleSchoolParent(tx, school, d.ParentID, s.cfg.MaxDirectoryDepth, visibleParents); err != nil {
-						return err
+				byID[d.ID] = d
+			}
+			if !isManager {
+				for _, d := range all {
+					if _, local := byID[d.ParentID]; d.Enabled && d.ParentID != "" && !local {
+						if _, txErr := visibleSchoolParent(tx, school, d.ParentID, s.cfg.MaxDirectoryDepth, visibleParents); txErr != nil {
+							return txErr
+						}
 					}
 				}
 			}
+			return nil
+		})
+		if err != nil {
+			return cachedDirTreePage{}, err
 		}
-		return nil
-	})
-	if e != nil {
-		return out, e
-	}
-	children := make(map[string][]Directory, len(all))
-	var roots []Directory
-	for _, d := range all {
-		if !isManager && !d.Enabled {
-			continue
-		}
-		if d.ParentID == "" {
-			roots = append(roots, d)
-			continue
-		}
-		parent, inCourse := byID[d.ParentID]
-		if !inCourse {
-			if isManager || visibleParents[d.ParentID] {
-				roots = append(roots, d)
+		children := make(map[string][]Directory, len(all))
+		var roots []Directory
+		for _, d := range all {
+			if !isManager && !d.Enabled {
+				continue
 			}
-			continue
+			if d.ParentID == "" {
+				roots = append(roots, d)
+				continue
+			}
+			parent, inCourse := byID[d.ParentID]
+			if !inCourse {
+				if isManager || visibleParents[d.ParentID] {
+					roots = append(roots, d)
+				}
+				continue
+			}
+			if !isManager && !parent.Enabled {
+				continue
+			}
+			children[d.ParentID] = append(children[d.ParentID], d)
 		}
-		if !isManager && !parent.Enabled {
-			continue
+		queue := roots
+		seen := make(map[string]bool, len(all))
+		for len(queue) > 0 {
+			curr := queue[0]
+			queue = queue[1:]
+			if seen[curr.ID] {
+				continue
+			}
+			seen[curr.ID] = true
+			page.Items = append(page.Items, curr)
+			queue = append(queue, children[curr.ID]...)
 		}
-		children[d.ParentID] = append(children[d.ParentID], d)
+		return encodeDirectoryPage(page)
 	}
-	queue := roots
-	seen := make(map[string]bool, len(all))
-	for len(queue) > 0 {
-		curr := queue[0]
-		queue = queue[1:]
-		if seen[curr.ID] {
-			continue
-		}
-		seen[curr.ID] = true
-		out.Items = append(out.Items, curr)
-		queue = append(queue, children[curr.ID]...)
+	if s.caches == nil {
+		return load(ctx)
 	}
-	return out, nil
+	cacheKey := dirTreeCacheKey{school: school, course: course, isManager: isManager}
+	return s.caches.dirTrees.Get(ctx, cacheKey, load)
+}
+
+func (s *Service) CourseDirectoryTree(ctx context.Context, p Principal, school, course string) (DirectoryPage, error) {
+	loaded, err := s.courseDirectoryTreeCached(ctx, p, school, course)
+	if err != nil {
+		return DirectoryPage{Items: []Directory{}}, err
+	}
+	return cloneDirectoryPage(loaded.page), nil
+}
+
+// CourseDirectoryTreeEncoded authorizes live and returns the pre-encoded directory
+// tree payload from L3 ReadThroughCache so HTTP 304/200 skips json.Marshal.
+func (s *Service) CourseDirectoryTreeEncoded(ctx context.Context, p Principal, school, course string) (transport.EncodedPayload, error) {
+	loaded, err := s.courseDirectoryTreeCached(ctx, p, school, course)
+	if err != nil {
+		return transport.EncodedPayload{}, err
+	}
+	return loaded.payload, nil
 }
 
 func (s *Service) Directories(ctx context.Context, p Principal, school, course, parent string, n int, after string) (DirectoryPage, error) {

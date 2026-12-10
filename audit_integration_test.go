@@ -2,6 +2,7 @@ package resources_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -34,7 +35,7 @@ func TestAuditWritesPreserveObjectAndAction(t *testing.T) {
 		t.Fatal(page)
 	}
 	var exposed int
-	must(t, h.db.QueryRow(`SELECT count(*) FROM resources.outbox WHERE data ? 'Reason'`).Scan(&exposed))
+	must(t, h.db.QueryRow(context.Background(), `SELECT count(*) FROM resources.outbox_events WHERE payload ? 'Reason'`).Scan(&exposed))
 	if exposed != 0 {
 		t.Fatal("audit reason entered outbox", exposed)
 	}

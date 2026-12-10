@@ -79,7 +79,7 @@ func TestCategoryOrderDirectoryAdminAndCoverageScope(t *testing.T) {
 	_, e = h.s.PutCoverage(h.ctx, global, "plan-local", "cov-local", r.Coverage{PlanID: "plan-local", Rules: []r.CoverageRule{{SchoolID: "school", CategoryID: "exam"}}})
 	must(t, e)
 	// Seed a foreign-school coverage rule directly (representing a multi-school plan in shared storage).
-	_, e = h.admin.Exec(`INSERT INTO resources.coverage(id,data) VALUES('plan-foreign','{"plan_id":"plan-foreign","revision":1,"rules":[{"school_id":"other-school","category_id":"exam"}]}'::jsonb)`)
+	_, e = h.admin.Exec(context.Background(), `INSERT INTO resources.coverage(id,data) VALUES('plan-foreign','{"plan_id":"plan-foreign","revision":1,"rules":[{"school_id":"other-school","category_id":"exam"}]}'::jsonb)`)
 	must(t, e)
 
 	localCov, e := h.s.GetCoverage(h.ctx, reader, "plan-local")

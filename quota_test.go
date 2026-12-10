@@ -21,7 +21,7 @@ func TestQuotaIsolationKeepsSafetyActionsAvailableAndEnforcesExactCaps(t *testin
 	extraDraft := h.draft(t, "quota-extra", "public")
 
 	var recCount, opCount, activeJobs int
-	must(t, h.admin.QueryRow(`SELECT (SELECT count(*) FROM resources.records),(SELECT count(*) FROM resources.replays),(SELECT count(*) FROM resources.jobs WHERE state IN ('pending','working'))`).Scan(&recCount, &opCount, &activeJobs))
+	must(t, h.admin.QueryRow(context.Background(), `SELECT (SELECT count(*) FROM resources.records),(SELECT count(*) FROM resources.replays),(SELECT count(*) FROM resources.jobs WHERE state IN ('pending','working'))`).Scan(&recCount, &opCount, &activeJobs))
 	if activeJobs != 1 {
 		t.Fatalf("expected 1 active review job, got %d", activeJobs)
 	}
@@ -46,7 +46,7 @@ func TestQuotaIsolationKeepsSafetyActionsAvailableAndEnforcesExactCaps(t *testin
 		t.Fatalf("a new grant must consume operation capacity, got %v", e)
 	}
 	var newGrants, afterOperations int
-	must(t, h.admin.QueryRow(`SELECT (SELECT count(*) FROM resources.grants WHERE id='unused'), (SELECT count(*) FROM resources.replays)`).Scan(&newGrants, &afterOperations))
+	must(t, h.admin.QueryRow(context.Background(), `SELECT (SELECT count(*) FROM resources.grants WHERE id='unused'), (SELECT count(*) FROM resources.replays)`).Scan(&newGrants, &afterOperations))
 	if newGrants != 0 || afterOperations != opCount {
 		t.Fatalf("denied write persisted: grants=%d operations=%d", newGrants, afterOperations)
 	}
@@ -121,7 +121,7 @@ func TestQuotaIsolationKeepsSafetyActionsAvailableAndEnforcesExactCaps(t *testin
 		t.Fatalf("concurrent MaxRecords cap violated: succeeded=%d capped=%d", succeeded, capped)
 	}
 	var actualRecords int
-	must(t, h2.admin.QueryRow(`SELECT count(*) FROM resources.records`).Scan(&actualRecords))
+	must(t, h2.admin.QueryRow(context.Background(), `SELECT count(*) FROM resources.records`).Scan(&actualRecords))
 	if actualRecords != 3 {
 		t.Fatalf("expected 3 persisted records, got %d", actualRecords)
 	}
@@ -133,7 +133,7 @@ func TestQuotaIsolationKeepsSafetyActionsAvailableAndEnforcesExactCaps(t *testin
 		return err
 	}))
 	var rawOps, rawJobs int
-	must(t, h2.admin.QueryRow(`SELECT (SELECT count(*) FROM resources.replays),(SELECT count(*) FROM resources.jobs WHERE state IN ('pending','working'))`).Scan(&rawOps, &rawJobs))
+	must(t, h2.admin.QueryRow(context.Background(), `SELECT (SELECT count(*) FROM resources.replays),(SELECT count(*) FROM resources.jobs WHERE state IN ('pending','working'))`).Scan(&rawOps, &rawJobs))
 	if txRec != actualRecords || txOps != rawOps || txJobs != rawJobs {
 		t.Fatalf("counter mismatch: counts=(%d,%d,%d) raw=(%d,%d,%d)", txRec, txOps, txJobs, actualRecords, rawOps, rawJobs)
 	}
@@ -167,11 +167,11 @@ func (tx quotaInterleaveTx) Counts() (int, int, int, error) {
 func TestQuotaRechecksCommittedCapacityBeforeCommit(t *testing.T) {
 	h := newFixture(t)
 	var beforeOps, beforeRecords, beforeAudit int
-	must(t, h.admin.QueryRow(`SELECT (SELECT count(*) FROM resources.replays),(SELECT count(*) FROM resources.records),(SELECT count(*) FROM resources.audit)`).Scan(&beforeOps, &beforeRecords, &beforeAudit))
+	must(t, h.admin.QueryRow(context.Background(), `SELECT (SELECT count(*) FROM resources.replays),(SELECT count(*) FROM resources.records),(SELECT count(*) FROM resources.audit)`).Scan(&beforeOps, &beforeRecords, &beforeAudit))
 	cfg := h.cfg
 	cfg.MaxOperations = beforeOps + 65
 	repo := &quotaInterleaveRepo{Repository: h.repo, afterCount: func() error {
-		_, err := h.admin.Exec(`INSERT INTO resources.replays(key,data) SELECT 'other-'||i,'{}'::jsonb FROM generate_series(1,65) AS i`)
+		_, err := h.admin.Exec(context.Background(), `INSERT INTO resources.replays(key,data) SELECT 'other-'||i,'{}'::jsonb FROM generate_series(1,65) AS i`)
 		return err
 	}}
 	svc, err := r.New(repo, r.Dependencies{Authority: h.auth, Catalog: h.catalog, Files: h.files, Moderation: h.moderation}, cfg)
@@ -181,7 +181,7 @@ func TestQuotaRechecksCommittedCapacityBeforeCommit(t *testing.T) {
 		t.Fatalf("expected capacity refusal, got %v", err)
 	}
 	var ops, records, audit int
-	must(t, h.admin.QueryRow(`SELECT (SELECT count(*) FROM resources.replays),(SELECT count(*) FROM resources.records),(SELECT count(*) FROM resources.audit)`).Scan(&ops, &records, &audit))
+	must(t, h.admin.QueryRow(context.Background(), `SELECT (SELECT count(*) FROM resources.replays),(SELECT count(*) FROM resources.records),(SELECT count(*) FROM resources.audit)`).Scan(&ops, &records, &audit))
 	if ops != cfg.MaxOperations || records != beforeRecords || audit != beforeAudit {
 		t.Fatalf("rejected write persisted: operations=%d records=%d audit=%d", ops, records, audit)
 	}

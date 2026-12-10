@@ -2,12 +2,14 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"encoding/base64"
 	"encoding/json"
-	c "github.com/StuHelper/stuhelper-resources"
 	"strings"
 	"time"
+
+	c "github.com/StuHelper/stuhelper-resources"
+	"github.com/StuHelper/stuhelper-resources/postgres/internal/db"
+	"github.com/jackc/pgx/v5"
 )
 
 var _ c.DiscoverySource = (*Repository)(nil)
@@ -33,20 +35,23 @@ func (r *Repository) DiscoverySnapshot(ctx context.Context, cursor string, limit
 			return out, c.ErrInput
 		}
 	}
-	tx, e := r.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if e != nil {
-		return out, safe(e)
+	tx, err := r.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return out, safe(err)
 	}
-	defer tx.Rollback()
-	var epoch int64
-	if e = tx.QueryRowContext(ctx, `SELECT revision FROM resources.discovery_retention WHERE singleton`).Scan(&epoch); e != nil {
-		return out, safe(e)
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	q := db.New(tx)
+	epoch, err := q.GetDiscoveryRetentionEpoch(ctx)
+	if err != nil {
+		return out, safe(err)
 	}
 	if cursor == "" {
 		state.Epoch = epoch
 		state.Expires = time.Now().Add(5 * time.Minute)
-		if e = tx.QueryRowContext(ctx, `SELECT pg_current_snapshot()::text`).Scan(&state.Visibility); e != nil {
-			return out, safe(e)
+		state.Visibility, err = q.CurrentSnapshot(ctx)
+		if err != nil {
+			return out, safe(err)
 		}
 	} else if epoch != state.Epoch {
 		return out, c.ErrUnavailable
@@ -54,20 +59,24 @@ func (r *Repository) DiscoverySnapshot(ctx context.Context, cursor string, limit
 	if len(state.Visibility) > 8192 || strings.ContainsAny(state.Visibility, "\n\r") {
 		return out, c.ErrUnavailable
 	}
-	t := &transaction{tx: tx, ctx: ctx}
-	rows, e := list[c.DiscoveryDocument](t, `SELECT data FROM (SELECT DISTINCT ON (id COLLATE "C") id,data FROM resources.discovery_history WHERE id COLLATE "C">$2 COLLATE "C" AND pg_visible_in_snapshot(recorded_xid,$1::pg_snapshot) ORDER BY id COLLATE "C",revision DESC) latest ORDER BY id COLLATE "C" LIMIT $3`, state.Visibility, state.After, limit+1)
-	if e != nil {
-		return out, e
+	rawRows, err := q.DiscoverySnapshotPage(ctx, db.DiscoverySnapshotPageParams{
+		Column1: state.Visibility,
+		Column2: state.After,
+		Limit:   int32(limit + 1),
+	})
+	rows, err := decodeMany[c.DiscoveryDocument](rawRows, err)
+	if err != nil {
+		return out, err
 	}
 	if len(rows) > limit {
 		rows = rows[:limit]
 		state.After = rows[len(rows)-1].Target.ID
-		b, e := json.Marshal(state)
-		if e != nil {
+		b, err := json.Marshal(state)
+		if err != nil {
 			return out, c.ErrUnavailable
 		}
 		out.Next = base64.RawURLEncoding.EncodeToString(b)
 	}
 	out.Items = rows
-	return out, safe(tx.Commit())
+	return out, safe(tx.Commit(ctx))
 }

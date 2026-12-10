@@ -1,7 +1,7 @@
 ---
 type: spec
 status: Accepted
-updated: 2026-12-05
+updated: 2026-12-10
 ---
 
 # 资料分类、发布与交付
@@ -242,6 +242,10 @@ postgres.Repository.DiscoverySnapshot(ctx, cursor, limit) 供受信重建任务�
 | RES-DISCOVERY-01 | 发布与下架、替代版本、墓碑、Schema 校验、回滚和固定快照 |
 | RES-DISCOVERY-02 | 授权期间下架后不返回旧发布状态 |
 | RES-OUTBOX-01 | 提交通知、回滚无通知、主题排除、积压与幂等确认 |
+| MIGRATE-GOOSE-01 | 从旧版 `resources.outbox` 迁移到标准 `outbox_events`，重复执行幂等，运行角色不可写迁移元数据表 |
+| OUTBOX-LEASE-01 | 通过标准 `platform/outbox` 队列短事务租约投递迁移后的待发事件 |
+| SQL-SAFETY-01 | 动态筛选与统计聚合通过 `squirrel` 参数绑定抵抗 SQL 注入 |
+| CACHE-L3-ETAG-01 | 实时鉴权后命中 L3 缓存并单次序列化输出强 ETag 与 304 协商，写入后立即失效 |
 
 ## 购买来源与会员覆盖
 

@@ -1,6 +1,7 @@
 package resources_test
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -60,8 +61,8 @@ func TestUploadPurposeMappingIsScopedRevisionedAndAudited(t *testing.T) {
 	}
 	must(t, second.CheckUploadPurpose(h.ctx, alternate))
 	var audits, events int
-	must(t, h.db.QueryRow(`SELECT count(*) FROM resources.audit WHERE audit_action='resources.upload-purpose.manage.v1'`).Scan(&audits))
-	must(t, h.db.QueryRow(`SELECT count(*) FROM resources.outbox WHERE data->>'type'='resources.upload-purpose.manage.v1' AND data#>>'{data,revision}'='1'`).Scan(&events))
+	must(t, h.db.QueryRow(context.Background(), `SELECT count(*) FROM resources.audit WHERE audit_action='resources.upload-purpose.manage.v1'`).Scan(&audits))
+	must(t, h.db.QueryRow(context.Background(), `SELECT count(*) FROM resources.outbox_events WHERE topic='resources.upload-purpose.manage.v1' AND revision=1`).Scan(&events))
 	if audits != 1 || events != 1 {
 		t.Fatalf("expected one audited publication, got %d audit rows and %d events", audits, events)
 	}

@@ -214,3 +214,11 @@ scenario_tests:
     - ui_backend_test.go#TestResourceListCursorKeepsExistingLengthLimit
   RES-UI-04:
     - ui_backend_test.go#TestResourceBrowseFiltersAndDynamicGroupFacets
+  MIGRATE-GOOSE-01:
+    - postgres/standards_test.go#TestMigrateGooseUpgradeFromLegacyV0140SchemaAndOutbox
+  OUTBOX-LEASE-01:
+    - postgres/standards_test.go#TestResourcesOutboxSkipLockedLeaseExpiryAndDeadLetter
+  SQL-SAFETY-01:
+    - postgres/standards_test.go#TestSQLSafetySquirrelBrowseAndCountsInjectionResistance
+  CACHE-L3-ETAG-01:
+    - cache_etag_test.go#TestCacheL3AndConditionalETagSingleMarshal

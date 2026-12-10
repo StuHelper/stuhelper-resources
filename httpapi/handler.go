@@ -174,7 +174,7 @@ func New(s *resources.Service, auth Authenticator) (http.Handler, error) {
 		if e != nil {
 			return nil, e
 		}
-		return s.ReadCategories(r.Context(), p, n, r.URL.Query().Get("after"), disabled)
+		return s.ReadCategoriesEncoded(r.Context(), p, n, r.URL.Query().Get("after"), disabled)
 	})
 	write[resources.CategoryWrite](h, m, "PUT /api/v1/resources/categories/{id}", func(r *http.Request, p resources.Principal, in resources.CategoryWrite) (any, error) {
 		return s.PutCategory(r.Context(), p, r.PathValue("id"), key(r), in)
@@ -291,7 +291,7 @@ func New(s *resources.Service, auth Authenticator) (http.Handler, error) {
 			if q.Get("parent_id") != "" || q.Get("after") != "" || q.Has("limit") {
 				return nil, resources.ErrInput
 			}
-			return s.CourseDirectoryTree(r.Context(), p, q.Get("school_id"), q.Get("course_id"))
+			return s.CourseDirectoryTreeEncoded(r.Context(), p, q.Get("school_id"), q.Get("course_id"))
 		}
 		n, e := limit(r)
 		if e != nil {
@@ -460,21 +460,23 @@ func (h *handler) mountWithMode(m *http.ServeMux, path string, streaming bool, r
 			if len(codes) > 0 {
 				status = codes[0]
 			}
-			if status == http.StatusOK && conditionalCacheable(path, out) {
-				encoded, err := json.Marshal(out)
-				if err != nil {
-					failure(w, reqID, resources.ErrUnavailable)
+			if status == http.StatusOK {
+				scopeVary := path + ":" + p.Key() + ":" + authScope + ":" + r.Header.Get("X-StuHelper-Resource-Files") + ":" + r.URL.Path + ":" + r.URL.RawQuery
+				if encoded, ok := out.(transport.EncodedPayload); ok {
+					w.Header().Add("Vary", "X-StuHelper-Resource-Files")
+					transport.RespondConditionalBytes(w, r, scopeVary, false, encoded)
 					return
 				}
-				sum := sha256.Sum256(encoded)
-				w.Header().Add("Vary", "X-StuHelper-Resource-Files")
-				transport.RespondConditionalJSON(w, r, transport.ConditionalOptions{
-					ScopeVary:    path + ":" + p.Key() + ":" + authScope + ":" + r.Header.Get("X-StuHelper-Resource-Files") + ":" + r.URL.Path + ":" + r.URL.RawQuery,
-					ETagRevision: hex.EncodeToString(sum[:16]),
-					Public:       false,
-					ComputeBody:  func() (any, error) { return out, nil },
-				})
-				return
+				if rev, ok := conditionalRevision(path, out); ok {
+					w.Header().Add("Vary", "X-StuHelper-Resource-Files")
+					transport.RespondConditionalJSON(w, r, transport.ConditionalOptions{
+						ScopeVary:    scopeVary,
+						ETagRevision: rev,
+						Public:       false,
+						ComputeBody:  func() (any, error) { return out, nil },
+					})
+					return
+				}
 			}
 			writeJSON(w, status, out)
 		}
@@ -485,33 +487,154 @@ func publicPublishedResource(item resources.Resource) bool {
 	return item.State == "published" && item.Proposal == nil && item.OperationState == "" && item.OperationErrorCode == "" && !item.Owned
 }
 
-func conditionalCacheable(pattern string, out any) bool {
+func writeValueKey(b *strings.Builder, v resources.Value) {
+	if v.Text != nil {
+		b.WriteString("t:")
+		b.WriteString(*v.Text)
+	}
+	if v.Number != nil {
+		b.WriteString("n:")
+		b.WriteString(strconv.FormatInt(*v.Number, 10))
+	}
+	if v.Option != nil {
+		b.WriteString("o:")
+		b.WriteString(*v.Option)
+	}
+}
+
+func resourceRevisionPart(item resources.Resource) string {
+	var b strings.Builder
+	b.WriteString(item.ID)
+	b.WriteByte(':')
+	b.WriteString(strconv.FormatInt(item.Revision, 10))
+	b.WriteByte(':')
+	b.WriteString(strconv.FormatBool(item.Owned))
+	b.WriteByte(':')
+	if item.Current != nil {
+		b.WriteString(item.Current.ID)
+		b.WriteByte(':')
+		b.WriteString(strconv.FormatBool(item.Current.VerifiedInstructor))
+		b.WriteByte(':')
+		b.WriteString(strconv.FormatBool(item.Current.Metadata.Origin.VerifiedInstructor))
+	}
+	b.WriteByte(':')
+	if item.Proposal != nil {
+		b.WriteString(item.Proposal.ID)
+		b.WriteByte(':')
+		b.WriteString(strconv.FormatBool(item.Proposal.VerifiedInstructor))
+		b.WriteByte(':')
+		b.WriteString(strconv.FormatBool(item.Proposal.Metadata.Origin.VerifiedInstructor))
+	}
+	b.WriteByte(':')
+	b.WriteString(item.State)
+	b.WriteByte(':')
+	b.WriteString(item.OperationState)
+	b.WriteByte(':')
+	b.WriteString(item.OperationErrorCode)
+	b.WriteByte(':')
+	b.WriteString(strconv.FormatBool(item.DownloadAllowed))
+	b.WriteByte(':')
+	b.WriteString(item.AccessReason)
+	b.WriteByte(':')
+	b.WriteString(item.UnlockReason)
+	b.WriteByte(':')
+	b.WriteString(item.RuleVersion)
+	b.WriteByte(':')
+	b.WriteString(strings.Join(item.AvailableMethods, ","))
+	b.WriteByte(':')
+	b.WriteString(strings.Join(item.MissingConditions, ","))
+	b.WriteByte(':')
+	b.WriteString(strings.Join(item.UnavailableConditions, ","))
+	return b.String()
+}
+
+func conditionalRevision(pattern string, out any) (string, bool) {
 	switch pattern {
-	case "GET /api/v1/resources/directories",
-		"GET /api/v1/resources/categories",
-		"GET /api/v1/resources/counts":
-		return true
+	case "GET /api/v1/resources/directories":
+		page, ok := out.(resources.DirectoryPage)
+		if !ok {
+			return "", false
+		}
+		var b strings.Builder
+		for _, d := range page.Items {
+			b.WriteString(d.ID)
+			b.WriteByte(':')
+			b.WriteString(strconv.FormatInt(d.Revision, 10))
+			b.WriteByte(';')
+		}
+		b.WriteString(page.NextCursor)
+		sum := sha256.Sum256([]byte(b.String()))
+		return "dirs:" + hex.EncodeToString(sum[:16]), true
+	case "GET /api/v1/resources/categories":
+		page, ok := out.(resources.CategoryPage)
+		if !ok {
+			return "", false
+		}
+		var b strings.Builder
+		for _, c := range page.Items {
+			b.WriteString(c.ID)
+			b.WriteByte(':')
+			b.WriteString(strconv.FormatInt(c.Revision, 10))
+			b.WriteByte(';')
+		}
+		b.WriteString(page.NextCursor)
+		sum := sha256.Sum256([]byte(b.String()))
+		return "cats:" + hex.EncodeToString(sum[:16]), true
+	case "GET /api/v1/resources/counts":
+		counts, ok := out.(resources.ResourceCounts)
+		if !ok {
+			return "", false
+		}
+		var b strings.Builder
+		b.WriteString(strconv.FormatInt(counts.Total, 10))
+		b.WriteByte('|')
+		b.WriteString(counts.GroupBy)
+		b.WriteByte('|')
+		b.WriteString(strconv.FormatBool(counts.GroupsTruncated))
+		b.WriteByte('|')
+		b.WriteString(strconv.FormatInt(counts.UngroupedCount, 10))
+		for _, c := range counts.Courses {
+			b.WriteByte(';')
+			b.WriteString(c.CourseID)
+			b.WriteByte(':')
+			b.WriteString(strconv.FormatInt(c.Count, 10))
+		}
+		for _, g := range counts.Groups {
+			b.WriteByte('#')
+			writeValueKey(&b, g.Value)
+			b.WriteByte(':')
+			b.WriteString(strconv.FormatInt(g.Count, 10))
+		}
+		sum := sha256.Sum256([]byte(b.String()))
+		return "counts:" + hex.EncodeToString(sum[:16]), true
 	case "GET /api/v1/resources":
 		page, ok := out.(resources.Page)
 		if !ok {
-			return false
+			return "", false
 		}
+		var b strings.Builder
+		b.WriteString(strconv.FormatInt(page.Total, 10))
+		b.WriteByte('|')
 		// Any page carrying unpublished/author proposals or admin operation state stays no-store.
 		for _, item := range page.Items {
 			if item.State != "published" || item.Proposal != nil || item.OperationState != "" || item.OperationErrorCode != "" {
-				return false
+				return "", false
 			}
+			b.WriteString(resourceRevisionPart(item))
+			b.WriteByte(';')
 		}
-		return true
+		b.WriteString(page.NextCursor)
+		sum := sha256.Sum256([]byte(b.String()))
+		return "page:" + hex.EncodeToString(sum[:16]), true
 	case "GET /api/v1/resources/items/{id}":
 		item, ok := out.(resources.Resource)
-		if !ok {
-			return false
+		if !ok || !publicPublishedResource(item) {
+			return "", false
 		}
-		// Keep author drafts/proposals, owner views, and admin operation views strictly no-store.
-		return publicPublishedResource(item)
+		sum := sha256.Sum256([]byte(resourceRevisionPart(item)))
+		return "item:" + hex.EncodeToString(sum[:16]), true
 	default:
-		return false
+		return "", false
 	}
 }
 

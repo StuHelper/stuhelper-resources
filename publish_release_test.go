@@ -179,7 +179,7 @@ func TestPublishMediaReferenceReleasedOnConcurrentTaxonomyChangeBlockAndFailedRe
 		}
 	}
 	var failedReleases int
-	must(t, h3.admin.QueryRow(`SELECT count(*) FROM resources.jobs WHERE state='failed' AND data->>'Kind'='release'`).Scan(&failedReleases))
+	must(t, h3.admin.QueryRow(context.Background(), `SELECT count(*) FROM resources.jobs WHERE state='failed' AND data->>'Kind'='release'`).Scan(&failedReleases))
 	if failedReleases != 1 {
 		t.Fatalf("expected 1 failed release job, got %d", failedReleases)
 	}

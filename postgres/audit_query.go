@@ -2,12 +2,15 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	a "github.com/StuHelper/stuhelper-resources/auditquery"
 	"strconv"
 	"strings"
 	"unicode"
+
+	a "github.com/StuHelper/stuhelper-resources/auditquery"
+	"github.com/StuHelper/stuhelper-resources/postgres/internal/db"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 var _ a.Reader = (*Repository)(nil)
@@ -50,18 +53,20 @@ func (r *Repository) ReadAudit(ctx context.Context, q a.Request) (out a.Batch, e
 			}
 		}
 	}()
-	tx, err := r.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	tx, err := r.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return out, err
 	}
-	defer tx.Rollback()
-	var epoch int64
-	if err = tx.QueryRowContext(ctx, `SELECT revision FROM resources.audit_retention WHERE singleton`).Scan(&epoch); err != nil {
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	queries := db.New(tx)
+	epoch, err := queries.GetAuditRetentionEpoch(ctx)
+	if err != nil {
 		return out, err
 	}
 	var visibility string
 	if q.Snapshot == "" {
-		err = tx.QueryRowContext(ctx, `SELECT pg_current_snapshot()::text`).Scan(&visibility)
+		visibility, err = queries.CurrentSnapshot(ctx)
 		if err != nil {
 			return out, err
 		}
@@ -77,41 +82,50 @@ func (r *Repository) ReadAudit(ctx context.Context, q a.Request) (out a.Batch, e
 		return out, a.ErrUnavailable
 	}
 	scopes, _ := json.Marshal(append([]a.Scope{}, q.Scopes...))
-	var from, before any
+	var from, before pgtype.Timestamptz
 	if !q.From.IsZero() {
-		from = q.From
+		from = pgTime(q.From)
 	}
 	source, id := "", ""
 	if q.Before != nil {
-		before = q.Before.Time
+		before = pgTime(q.Before.Time)
 		source = q.Before.Source
 		id = q.Before.ID
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id::text, audit_actor,audit_target,audit_action,audit_school,audit_group,reason,result,audit_time
- FROM resources.audit a WHERE pg_visible_in_snapshot(recorded_xid,$1::pg_snapshot)
- AND EXISTS(SELECT 1 FROM jsonb_to_recordset($2::jsonb) s(school text,"group" text,module text) WHERE (s.school='*' OR s.school=a.audit_school) AND (s."group"='*' OR s."group"=a.audit_group) AND s.module IN ('*','resources'))
- AND ($3='' OR audit_actor=$3) AND ($4='' OR audit_target=$4) AND ($5='' OR audit_action=$5)
- AND ($6::timestamptz IS NULL OR audit_time >= $6) AND audit_time < $7
- AND ($8::timestamptz IS NULL OR (audit_time,'resources' COLLATE "C",id::text COLLATE "C") < ($8,$9::text COLLATE "C",$10::text COLLATE "C"))
- ORDER BY audit_time DESC,id::text COLLATE "C" DESC LIMIT $11`, visibility, scopes, q.Actor, q.Target, q.Action, from, q.Until, before, source, id, q.Limit)
+	rows, err := queries.ReadAudit(ctx, db.ReadAuditParams{
+		Column1:  visibility,
+		Column2:  scopes,
+		Column3:  q.Actor,
+		Column4:  q.Target,
+		Column5:  q.Action,
+		Column6:  from,
+		Column7:  pgTime(q.Until),
+		Column8:  before,
+		Column9:  source,
+		Column10: id,
+		Limit:    int32(q.Limit),
+	})
 	if err != nil {
 		return out, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		v := a.Record{Source: "resources", Scope: a.Scope{Module: "resources"}}
-		if err = rows.Scan(&v.ID, &v.Actor, &v.Target, &v.Action, &v.Scope.School, &v.Scope.Group, &v.Reason, &v.Result, &v.CreatedAt); err != nil {
-			return out, err
-		}
+	for _, row := range rows {
+		reason := row.Reason
 		// Invalid or oversized free-text reasons are omitted from the public summary.
-		if !auditText(v.Reason, 512) {
-			v.Reason = ""
+		if !auditText(reason, 512) {
+			reason = ""
 		}
-		out.Records = append(out.Records, v)
+		out.Records = append(out.Records, a.Record{
+			ID:        row.ID,
+			Source:    "resources",
+			Actor:     row.AuditActor,
+			Target:    row.AuditTarget,
+			Action:    row.AuditAction,
+			Scope:     a.Scope{School: row.AuditSchool, Group: row.AuditGroup, Module: "resources"},
+			Reason:    reason,
+			Result:    row.Result,
+			CreatedAt: row.AuditTime.Time,
+		})
 	}
-	if err = rows.Err(); err != nil {
-		return out, err
-	}
-	err = tx.Commit()
+	err = tx.Commit(ctx)
 	return out, err
 }
