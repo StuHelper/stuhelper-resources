@@ -79,7 +79,7 @@ func TestRequestIDCorrelationOperationalReadinessStatsAndBoundedPruning(t *testi
 
 	stats, err := h.s.OperationalStats(h.ctx)
 	must(t, err)
-	if stats.Records != 2 || stats.MaxRecords != h.cfg.MaxRecords || stats.RecordUtilization <= 0 || stats.PendingJobs != 1 || stats.DoneJobs < 2 || stats.ActiveJobs != 1 || stats.PendingOutbox == 0 || stats.OldestPendingOutboxAt == nil || stats.OldestPendingOutboxAge < 5*time.Minute {
+	if stats.Records != 2 || stats.MaxRecords != h.cfg.MaxRecords || stats.RecordUtilization <= 0 || stats.PendingJobs != 1 || stats.DoneJobs < 2 || stats.ActiveJobs != 1 || stats.PendingOutboxEvents == 0 || stats.OldestPendingOutboxAt == nil || stats.OldestPendingOutboxAge < 5*time.Minute {
 		t.Fatalf("unexpected OperationalStats: %+v", stats)
 	}
 
@@ -94,14 +94,11 @@ func TestRequestIDCorrelationOperationalReadinessStatsAndBoundedPruning(t *testi
 		t.Fatalf("expected ErrInput on batch 0: %v", err)
 	}
 
-	// Confirm two outbox events, set one sent_at in the past, verify PruneOutbox deletes only the old confirmed event and keeps unconfirmed ones.
-	pendingEvents, err := h.repo.PendingOutbox(h.ctx, 10, nil)
-	must(t, err)
+	// Relay two outbox events, set one sent_at in the past, verify PruneOutbox deletes only the old delivered event and keeps unconfirmed ones.
+	pendingEvents := relayResourcesOutbox(t, h.repo, 2)
 	if len(pendingEvents) < 2 {
-		t.Fatalf("expected at least 2 pending outbox events, got %d", len(pendingEvents))
+		t.Fatalf("expected at least 2 relayed outbox events, got %d", len(pendingEvents))
 	}
-	must(t, h.repo.ConfirmOutbox(h.ctx, pendingEvents[0].ID))
-	must(t, h.repo.ConfirmOutbox(h.ctx, pendingEvents[1].ID))
 	oldSent := h.clock.Now().Add(-48 * time.Hour)
 	newSent := h.clock.Now()
 	_, err = h.db.Exec(context.Background(), `UPDATE resources.outbox_events SET sent_at=$1 WHERE payload->>'id'=$2`, oldSent, pendingEvents[0].ID)

@@ -64,8 +64,7 @@ func TestDiscoveryPublicationProposalUnlistingDeletionAndPermissions(t *testing.
 	if len(docs) != 1 || docs[0].Title != originalTitle || docs[0].Revision != item.Revision {
 		t.Fatal(docs)
 	}
-	events, e := h.repo.PendingOutbox(h.ctx, 100, nil)
-	must(t, e)
+	events := listPendingResourcesOutbox(t, h.repo)
 	for _, event := range events {
 		if event.Type == "resources.discovery.v1" && strings.Contains(string(event.Data), "PRIVATE") {
 			t.Fatal(event)
@@ -93,8 +92,7 @@ func TestDiscoveryPublicationProposalUnlistingDeletionAndPermissions(t *testing.
 	if len(page.Items) != 1 || page.Items[0].Visible || page.Items[0].Title != "" || page.Items[0].Revision != item.Revision {
 		t.Fatal(page)
 	}
-	events, e = h.repo.PendingOutbox(h.ctx, 100, nil)
-	must(t, e)
+	events = listPendingResourcesOutbox(t, h.repo)
 	var previous int64
 	for _, event := range events {
 		if event.Type != "resources.discovery.v1" || event.Subject != item.ID {

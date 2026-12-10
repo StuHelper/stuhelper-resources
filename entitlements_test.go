@@ -237,8 +237,7 @@ func TestConcurrentBillingDeliveryAndEventSchemas(t *testing.T) {
 	if count != 1 {
 		t.Fatal(count)
 	}
-	events, e := h.repo.PendingOutbox(h.ctx, 100, nil)
-	must(t, e)
+	events := listPendingResourcesOutbox(t, h.repo)
 	events = append(events, event)
 	for _, event := range events {
 		if event.Type != "resources.entitlement.granted.v1" && event.Type != "billing.resource-unlock.paid.v1" {

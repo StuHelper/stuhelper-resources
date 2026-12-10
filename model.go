@@ -542,7 +542,7 @@ type OperationalStats struct {
 	WorkingJobs            int           `json:"working_jobs"`
 	FailedJobs             int           `json:"failed_jobs"`
 	DoneJobs               int           `json:"done_jobs"`
-	PendingOutbox          int           `json:"pending_outbox"`
+	PendingOutboxEvents    int           `json:"pending_outbox"`
 	OldestPendingOutboxAt  *time.Time    `json:"oldest_pending_outbox_at,omitempty"`
 	OldestPendingOutboxAge time.Duration `json:"oldest_pending_outbox_age,omitempty"`
 }
@@ -556,7 +556,6 @@ type Repository interface {
 	ListCursorKey(context.Context) ([]byte, error)
 	Transaction(context.Context, func(Transaction) error) error
 	Claim(context.Context, string, time.Time, time.Duration) (Job, error)
-	OutboxReader
 }
 type Transaction interface {
 	UploadPurpose(string, string) (UploadPurposeUpdate, error)
