@@ -249,3 +249,80 @@ func TestDownloadPreflightAndHTTPWriteAreBounded(t *testing.T) {
 		}
 	})
 }
+
+type heartbeatAfterWriteFiles struct {
+	*files
+}
+
+func (f *heartbeatAfterWriteFiles) Archive(ctx context.Context, _ r.Principal, _ []r.Selection, w io.Writer) error {
+	if _, err := io.WriteString(w, "zip-header:"); err != nil {
+		return err
+	}
+	hb := r.StreamHeartbeat(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if hb == nil {
+			return
+		}
+		for i := 0; i < 6; i++ {
+			hb()
+			time.Sleep(15 * time.Millisecond)
+		}
+	}()
+	for i := 0; i < 6; i++ {
+		if _, err := io.WriteString(w, "chunk:"); err != nil {
+			<-done
+			return err
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	<-done
+	// After heartbeats stop, keep writing paced tail chunks across > OperationTimeout
+	// to prove the stopped preflight timer was never re-armed by earlier heartbeats.
+	for i := 0; i < 6; i++ {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(220 * time.Millisecond):
+		}
+		if _, err := io.WriteString(w, "tail:"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func TestHTTPPackageHeartbeatAfterFirstWriteDoesNotRearmPreflight(t *testing.T) {
+	h := newFixture(t)
+	item := h.publish(t, h.draft(t, "pkg-heartbeat", "public"))
+	pkg, err := h.s.CreatePackage(h.ctx, reader, "pkg-hb", r.PackageRequest{ResourceIDs: []string{item.ID}})
+	must(t, err)
+
+	cfg := h.cfg
+	cfg.OperationTimeout = time.Second
+	svc, err := r.New(h.repo, r.Dependencies{
+		Authority:  h.auth,
+		Catalog:    h.catalog,
+		Files:      &heartbeatAfterWriteFiles{files: h.files},
+		Moderation: h.moderation,
+	}, cfg)
+	must(t, err)
+	handler, err := httpapi.New(svc, authenticator{})
+	must(t, err)
+
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/resources/packages/"+pkg.ID+"/parts/1", nil)
+	must(t, err)
+	req.Header.Set("Authorization", "Bearer reader")
+	resp, err := srv.Client().Do(req)
+	must(t, err)
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	must(t, err)
+	want := "zip-header:" + "chunk:chunk:chunk:chunk:chunk:chunk:" + "tail:tail:tail:tail:tail:tail:"
+	if resp.StatusCode != http.StatusOK || string(body) != want {
+		t.Fatalf("package stream status=%d body=%q want=%q", resp.StatusCode, string(body), want)
+	}
+}
