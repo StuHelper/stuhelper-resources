@@ -334,19 +334,14 @@ func (h *handler) mountStream(m *http.ServeMux, path string, run endpoint) {
 // socket write gets its own idle deadline and the service monitors upstream progress.
 type streamResponseWriter struct {
 	http.ResponseWriter
-	stopPreflight func()
-	timeout       time.Duration
+	onWrite func()
 }
 
 func (w *streamResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 func (w *streamResponseWriter) Write(p []byte) (int, error) {
-	if w.stopPreflight != nil {
-		w.stopPreflight()
+	if w.onWrite != nil {
+		w.onWrite()
 	}
-	deadline := time.Now().Add(w.timeout)
-	ctrl := http.NewResponseController(w.ResponseWriter)
-	_ = ctrl.SetReadDeadline(deadline)
-	_ = ctrl.SetWriteDeadline(deadline)
 	return w.ResponseWriter.Write(p)
 }
 
@@ -361,7 +356,10 @@ func (h *handler) mountWithMode(m *http.ServeMux, path string, streaming bool, r
 		}
 		var ctx context.Context
 		var cancel context.CancelFunc
+		var closeStream func()
 		var streamTimeout time.Duration
+		rawWriter := w
+		controller := http.NewResponseController(rawWriter)
 		if streaming {
 			ctx, cancel = context.WithCancel(r.Context())
 			timeout := h.s.OperationTimeout()
@@ -369,32 +367,44 @@ func (h *handler) mountWithMode(m *http.ServeMux, path string, streaming bool, r
 			preflight := time.AfterFunc(timeout, cancel)
 			var preMu sync.Mutex
 			preflightStopped := false
-			stopPreflight := func() {
+			handlerDone := false
+			closeStream = func() {
 				preMu.Lock()
+				handlerDone = true
 				preflightStopped = true
 				preflight.Stop()
 				preMu.Unlock()
 			}
-			defer stopPreflight()
-			rawWriter := w
 			ctx = resources.WithStreamHeartbeat(ctx, func() {
 				preMu.Lock()
-				if !preflightStopped {
-					preflight.Reset(timeout)
+				if !handlerDone {
+					if !preflightStopped {
+						preflight.Reset(timeout)
+					}
+					deadline := time.Now().Add(timeout)
+					_ = controller.SetReadDeadline(deadline)
+					_ = controller.SetWriteDeadline(deadline)
 				}
 				preMu.Unlock()
-				deadline := time.Now().Add(timeout)
-				ctrl := http.NewResponseController(rawWriter)
-				_ = ctrl.SetReadDeadline(deadline)
-				_ = ctrl.SetWriteDeadline(deadline)
 			})
-			w = &streamResponseWriter{ResponseWriter: rawWriter, stopPreflight: stopPreflight, timeout: timeout}
+			w = &streamResponseWriter{
+				ResponseWriter: rawWriter,
+				onWrite: func() {
+					preMu.Lock()
+					preflightStopped = true
+					preflight.Stop()
+					if !handlerDone {
+						deadline := time.Now().Add(timeout)
+						_ = controller.SetReadDeadline(deadline)
+						_ = controller.SetWriteDeadline(deadline)
+					}
+					preMu.Unlock()
+				},
+			}
 		} else {
 			ctx, cancel = context.WithTimeout(r.Context(), 2*time.Minute)
 		}
-		defer cancel()
 		r = r.WithContext(ctx)
-		controller := http.NewResponseController(w)
 		initialDeadline := time.Now().Add(2 * time.Minute)
 		if streaming {
 			initialDeadline = time.Now().Add(streamTimeout)
@@ -412,9 +422,13 @@ func (h *handler) mountWithMode(m *http.ServeMux, path string, streaming bool, r
 			close(stopped)
 		})
 		defer func() {
+			if closeStream != nil {
+				closeStream()
+			}
 			if !stop() {
 				<-stopped
 			}
+			cancel()
 			_ = controller.SetReadDeadline(time.Time{})
 			_ = controller.SetWriteDeadline(time.Time{})
 		}()
