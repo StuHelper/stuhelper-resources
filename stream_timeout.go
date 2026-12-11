@@ -52,14 +52,54 @@ func (iw *idleTimeoutWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+type streamHeartbeatKey struct{}
+
+// WithStreamHeartbeat attaches a progress callback to ctx so upstream staging
+// (e.g. cloud download + SHA-256 verification before byte 0) keeps idle
+// streaming timers alive while bytes are actively transferring.
+func WithStreamHeartbeat(ctx context.Context, fn func()) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	if prev, ok := ctx.Value(streamHeartbeatKey{}).(func()); ok && prev != nil {
+		next := fn
+		fn = func() {
+			prev()
+			next()
+		}
+	}
+	return context.WithValue(ctx, streamHeartbeatKey{}, fn)
+}
+
+// StreamHeartbeat returns the progress callback attached to ctx, if any.
+func StreamHeartbeat(ctx context.Context) func() {
+	if fn, ok := ctx.Value(streamHeartbeatKey{}).(func()); ok {
+		return fn
+	}
+	return nil
+}
+
 func (s *Service) withStreamIdleTimeout(ctx context.Context, w io.Writer, run func(context.Context, io.Writer) error) error {
 	streamCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	iw := &idleTimeoutWriter{w: w, timeout: s.cfg.OperationTimeout}
+	stopped := false
 	iw.timer = time.AfterFunc(s.cfg.OperationTimeout, func() {
 		cancel(context.DeadlineExceeded)
 	})
-	defer iw.timer.Stop()
+	defer func() {
+		iw.mu.Lock()
+		stopped = true
+		iw.timer.Stop()
+		iw.mu.Unlock()
+	}()
+	streamCtx = WithStreamHeartbeat(streamCtx, func() {
+		iw.mu.Lock()
+		if !stopped {
+			iw.timer.Reset(iw.timeout)
+		}
+		iw.mu.Unlock()
+	})
 	err := run(streamCtx, iw)
 	if err == nil {
 		return nil

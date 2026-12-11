@@ -146,6 +146,27 @@ func (q *Queries) DuplicateResources(ctx context.Context, arg DuplicateResources
 	return items, nil
 }
 
+const getCategoriesRevision = `-- name: GetCategoriesRevision :one
+SELECT
+ count(*)::bigint AS count,
+ COALESCE(sum(COALESCE((data->>'revision')::bigint, 0)), 0)::bigint AS revision_sum,
+ COALESCE(bit_xor(hashtextextended(id || ':' || COALESCE(data->>'revision', '0') || ':' || COALESCE(data->>'enabled', 'false'), 0)), 0)::bigint AS digest
+FROM resources.categories
+`
+
+type GetCategoriesRevisionRow struct {
+	Count       int64
+	RevisionSum int64
+	Digest      int64
+}
+
+func (q *Queries) GetCategoriesRevision(ctx context.Context) (GetCategoriesRevisionRow, error) {
+	row := q.db.QueryRow(ctx, getCategoriesRevision)
+	var i GetCategoriesRevisionRow
+	err := row.Scan(&i.Count, &i.RevisionSum, &i.Digest)
+	return i, err
+}
+
 const getCategory = `-- name: GetCategory :one
 SELECT data FROM resources.categories WHERE id = $1
 `
@@ -191,6 +212,33 @@ func (q *Queries) GetCounterTotals(ctx context.Context) (GetCounterTotalsRow, er
 	row := q.db.QueryRow(ctx, getCounterTotals)
 	var i GetCounterTotalsRow
 	err := row.Scan(&i.Records, &i.Replays, &i.ActiveJobs)
+	return i, err
+}
+
+const getDirectoriesRevision = `-- name: GetDirectoriesRevision :one
+SELECT
+ count(*)::bigint AS count,
+ COALESCE(sum(COALESCE((data->>'revision')::bigint, 0)), 0)::bigint AS revision_sum,
+ COALESCE(bit_xor(hashtextextended(id || ':' || COALESCE(data->>'revision', '0') || ':' || COALESCE(data->>'enabled', 'false') || ':' || parent_id, 0)), 0)::bigint AS digest
+FROM resources.directories
+WHERE school_id = $1 AND course_id = $2
+`
+
+type GetDirectoriesRevisionParams struct {
+	SchoolID string
+	CourseID string
+}
+
+type GetDirectoriesRevisionRow struct {
+	Count       int64
+	RevisionSum int64
+	Digest      int64
+}
+
+func (q *Queries) GetDirectoriesRevision(ctx context.Context, arg GetDirectoriesRevisionParams) (GetDirectoriesRevisionRow, error) {
+	row := q.db.QueryRow(ctx, getDirectoriesRevision, arg.SchoolID, arg.CourseID)
+	var i GetDirectoriesRevisionRow
+	err := row.Scan(&i.Count, &i.RevisionSum, &i.Digest)
 	return i, err
 }
 

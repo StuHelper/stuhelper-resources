@@ -1,6 +1,7 @@
 package resources
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"slices"
@@ -24,12 +25,19 @@ type categoryCacheKey struct {
 	limit           int
 	after           string
 	includeDisabled bool
+	rev             string
 }
 
 type dirTreeCacheKey struct {
 	school    string
 	course    string
 	isManager bool
+	rev       string
+}
+
+type metadataRevisionReader interface {
+	CategoriesRevision(ctx context.Context) (string, error)
+	DirectoriesRevision(ctx context.Context, school, course string) (string, error)
 }
 
 type cachedCategoryPage struct {

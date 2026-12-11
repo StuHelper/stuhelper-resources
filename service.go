@@ -440,7 +440,15 @@ func (s *Service) categoriesCached(ctx context.Context, limit int, after string,
 	if s.caches == nil {
 		return load(ctx)
 	}
-	key := categoryCacheKey{limit: limit, after: after, includeDisabled: includeDisabled}
+	rev := ""
+	if rr, ok := s.repo.(metadataRevisionReader); ok {
+		r, err := rr.CategoriesRevision(ctx)
+		if err != nil {
+			return cachedCategoryPage{}, err
+		}
+		rev = r
+	}
+	key := categoryCacheKey{limit: limit, after: after, includeDisabled: includeDisabled, rev: rev}
 	return s.caches.categories.Get(ctx, key, load)
 }
 

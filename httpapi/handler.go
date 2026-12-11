@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -359,7 +360,23 @@ func (h *handler) mountWithMode(m *http.ServeMux, path string, streaming bool, r
 			ctx, cancel = context.WithCancel(r.Context())
 			timeout := h.s.OperationTimeout()
 			preflight := time.AfterFunc(timeout, cancel)
-			defer preflight.Stop()
+			var preMu sync.Mutex
+			preflightStopped := false
+			stopPreflight := func() {
+				preMu.Lock()
+				preflightStopped = true
+				preflight.Stop()
+				preMu.Unlock()
+			}
+			defer stopPreflight()
+			ctx = resources.WithStreamHeartbeat(ctx, func() {
+				preMu.Lock()
+				if !preflightStopped {
+					preflight.Reset(timeout)
+				}
+				preMu.Unlock()
+				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout))
+			})
 			w = &streamResponseWriter{ResponseWriter: w, preflight: preflight, timeout: timeout}
 		} else {
 			ctx, cancel = context.WithTimeout(r.Context(), 2*time.Minute)
@@ -590,6 +607,11 @@ func failure(w http.ResponseWriter, reqID string, e error) {
 			payload["rule_version"] = detail.RuleVersion
 		}
 	}
+	var retry interface{ RetryAfterSeconds() int }
+	if errors.As(e, &retry) && retry.RetryAfterSeconds() > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(retry.RetryAfterSeconds()))
+		payload["retry_after_seconds"] = retry.RetryAfterSeconds()
+	}
 	writeJSON(w, status, payload)
 }
 
@@ -631,6 +653,7 @@ func (s *stream) Write(b []byte) (int, error) {
 		}
 		s.w.Header().Set("Content-Disposition", formatContentDisposition(disposition, s.name))
 		if s.etag != "" {
+			s.w.Header().Set("Cache-Control", "private, no-cache")
 			s.w.Header().Set("ETag", s.etag)
 			s.w.Header().Set("Accept-Ranges", "bytes")
 		}
@@ -738,6 +761,7 @@ func (h *handler) file(w http.ResponseWriter, r *http.Request, p resources.Princ
 	e := h.s.StreamFileRange(r.Context(), p, r.PathValue("id"), r.URL.Query().Get("file_version_id"), func(meta resources.File) (io.Writer, *resources.ByteRange) {
 		etag := "\"" + meta.SHA256 + "\""
 		if etagMatches(r.Header.Get("If-None-Match"), meta.SHA256) {
+			w.Header().Set("Cache-Control", "private, no-cache")
 			w.Header().Set("ETag", etag)
 			w.Header().Set("Accept-Ranges", "bytes")
 			if inline {

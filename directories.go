@@ -243,7 +243,15 @@ func (s *Service) courseDirectoryTreeCached(ctx context.Context, p Principal, sc
 	if s.caches == nil {
 		return load(ctx)
 	}
-	cacheKey := dirTreeCacheKey{school: school, course: course, isManager: isManager}
+	rev := ""
+	if rr, ok := s.repo.(metadataRevisionReader); ok {
+		r, err := rr.DirectoriesRevision(ctx, school, course)
+		if err != nil {
+			return cachedDirTreePage{}, err
+		}
+		rev = r
+	}
+	cacheKey := dirTreeCacheKey{school: school, course: course, isManager: isManager, rev: rev}
 	return s.caches.dirTrees.Get(ctx, cacheKey, load)
 }
 
@@ -297,6 +305,18 @@ func (s *Service) Directories(ctx context.Context, p Principal, school, course, 
 	after = cursor.Position
 	pageSize := n + 1
 	e = s.repo.Transaction(work, func(tx Transaction) error {
+		if !includeDisabled && parent != "" {
+			enabled, err := directoryChainEnabled(tx, parent)
+			if err != nil {
+				if errors.Is(err, ErrNotFound) {
+					return nil
+				}
+				return err
+			}
+			if !enabled {
+				return nil
+			}
+		}
 		if port, ok := tx.(interface {
 			DirectoriesFiltered(string, string, string, int, string, bool) ([]Directory, error)
 		}); ok {
@@ -357,20 +377,42 @@ func (s *Service) Directories(ctx context.Context, p Principal, school, course, 
 
 const maxDirectoryPackageCandidates = 10_000
 
+func directoryChainEnabled(tx Transaction, id string) (bool, error) {
+	curID := id
+	for depth := 0; depth < 32 && curID != ""; depth++ {
+		dir, err := tx.Directory(curID)
+		if err != nil {
+			return false, err
+		}
+		if !dir.Enabled {
+			return false, nil
+		}
+		curID = dir.ParentID
+	}
+	return curID == "", nil
+}
+
 func (s *Service) directoryResources(ctx context.Context, p Principal, id string) ([]string, string, error) {
 	var root Directory
+	var chainEnabled bool
 	if err := s.repo.Transaction(ctx, func(tx Transaction) error {
 		var err error
 		root, err = tx.Directory(id)
+		if err != nil {
+			return err
+		}
+		chainEnabled, err = directoryChainEnabled(tx, id)
 		return err
 	}); err != nil {
 		return nil, "", err
 	}
-	if !root.Enabled {
-		return nil, "", ErrNotFound
-	}
+	// Authorize school scope BEFORE checking enabled state so callers cannot
+	// distinguish disabled vs enabled directories in another school (403/404 oracle).
 	if err := s.auth(ctx, p, "package", root.SchoolID); err != nil {
 		return nil, "", err
+	}
+	if !chainEnabled {
+		return nil, "", ErrNotFound
 	}
 	ids := []string{}
 	err := s.repo.Transaction(ctx, func(tx Transaction) error {

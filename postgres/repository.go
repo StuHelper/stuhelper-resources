@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -116,6 +117,31 @@ func (r *Repository) Transaction(ctx context.Context, run func(resources.Transac
 		return err
 	}
 	return safe(tx.Commit(ctx))
+}
+
+func (r *Repository) CategoriesRevision(ctx context.Context) (string, error) {
+	if r == nil || r.Pool == nil {
+		return "", resources.ErrUnavailable
+	}
+	row, err := db.New(r.Pool).GetCategoriesRevision(ctx)
+	if err != nil {
+		return "", safe(err)
+	}
+	return fmt.Sprintf("%d:%d:%d", row.Count, row.RevisionSum, row.Digest), nil
+}
+
+func (r *Repository) DirectoriesRevision(ctx context.Context, school, course string) (string, error) {
+	if r == nil || r.Pool == nil {
+		return "", resources.ErrUnavailable
+	}
+	row, err := db.New(r.Pool).GetDirectoriesRevision(ctx, db.GetDirectoriesRevisionParams{
+		SchoolID: school,
+		CourseID: course,
+	})
+	if err != nil {
+		return "", safe(err)
+	}
+	return fmt.Sprintf("%d:%d:%d", row.Count, row.RevisionSum, row.Digest), nil
 }
 
 func (t *transaction) Lock(key string) error {
