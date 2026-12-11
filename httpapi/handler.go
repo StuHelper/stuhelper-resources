@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -333,14 +334,14 @@ func (h *handler) mountStream(m *http.ServeMux, path string, run endpoint) {
 // socket write gets its own idle deadline and the service monitors upstream progress.
 type streamResponseWriter struct {
 	http.ResponseWriter
-	preflight *time.Timer
-	timeout   time.Duration
+	onWrite func()
 }
 
 func (w *streamResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 func (w *streamResponseWriter) Write(p []byte) (int, error) {
-	w.preflight.Stop()
-	_ = http.NewResponseController(w.ResponseWriter).SetWriteDeadline(time.Now().Add(w.timeout))
+	if w.onWrite != nil {
+		w.onWrite()
+	}
 	return w.ResponseWriter.Write(p)
 }
 
@@ -355,20 +356,59 @@ func (h *handler) mountWithMode(m *http.ServeMux, path string, streaming bool, r
 		}
 		var ctx context.Context
 		var cancel context.CancelFunc
+		var closeStream func()
+		var streamTimeout time.Duration
+		rawWriter := w
+		controller := http.NewResponseController(rawWriter)
 		if streaming {
 			ctx, cancel = context.WithCancel(r.Context())
 			timeout := h.s.OperationTimeout()
+			streamTimeout = timeout
 			preflight := time.AfterFunc(timeout, cancel)
-			defer preflight.Stop()
-			w = &streamResponseWriter{ResponseWriter: w, preflight: preflight, timeout: timeout}
+			var preMu sync.Mutex
+			preflightStopped := false
+			handlerDone := false
+			closeStream = func() {
+				preMu.Lock()
+				handlerDone = true
+				preflightStopped = true
+				preflight.Stop()
+				preMu.Unlock()
+			}
+			ctx = resources.WithStreamHeartbeat(ctx, func() {
+				preMu.Lock()
+				if !handlerDone {
+					if !preflightStopped {
+						preflight.Reset(timeout)
+					}
+					deadline := time.Now().Add(timeout)
+					_ = controller.SetReadDeadline(deadline)
+					_ = controller.SetWriteDeadline(deadline)
+				}
+				preMu.Unlock()
+			})
+			w = &streamResponseWriter{
+				ResponseWriter: rawWriter,
+				onWrite: func() {
+					preMu.Lock()
+					preflightStopped = true
+					preflight.Stop()
+					if !handlerDone {
+						deadline := time.Now().Add(timeout)
+						_ = controller.SetReadDeadline(deadline)
+						_ = controller.SetWriteDeadline(deadline)
+					}
+					preMu.Unlock()
+				},
+			}
 		} else {
 			ctx, cancel = context.WithTimeout(r.Context(), 2*time.Minute)
 		}
-		defer cancel()
 		r = r.WithContext(ctx)
-		controller := http.NewResponseController(w)
 		initialDeadline := time.Now().Add(2 * time.Minute)
-		if deadline, ok := ctx.Deadline(); ok && deadline.Before(initialDeadline) {
+		if streaming {
+			initialDeadline = time.Now().Add(streamTimeout)
+		} else if deadline, ok := ctx.Deadline(); ok && deadline.Before(initialDeadline) {
 			initialDeadline = deadline
 		}
 		_ = controller.SetReadDeadline(initialDeadline)
@@ -382,9 +422,13 @@ func (h *handler) mountWithMode(m *http.ServeMux, path string, streaming bool, r
 			close(stopped)
 		})
 		defer func() {
+			if closeStream != nil {
+				closeStream()
+			}
 			if !stop() {
 				<-stopped
 			}
+			cancel()
 			_ = controller.SetReadDeadline(time.Time{})
 			_ = controller.SetWriteDeadline(time.Time{})
 		}()
@@ -590,6 +634,11 @@ func failure(w http.ResponseWriter, reqID string, e error) {
 			payload["rule_version"] = detail.RuleVersion
 		}
 	}
+	var retry interface{ RetryAfterSeconds() int }
+	if errors.As(e, &retry) && retry.RetryAfterSeconds() > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(retry.RetryAfterSeconds()))
+		payload["retry_after_seconds"] = retry.RetryAfterSeconds()
+	}
 	writeJSON(w, status, payload)
 }
 
@@ -631,6 +680,7 @@ func (s *stream) Write(b []byte) (int, error) {
 		}
 		s.w.Header().Set("Content-Disposition", formatContentDisposition(disposition, s.name))
 		if s.etag != "" {
+			s.w.Header().Set("Cache-Control", "private, no-cache")
 			s.w.Header().Set("ETag", s.etag)
 			s.w.Header().Set("Accept-Ranges", "bytes")
 		}
@@ -738,6 +788,7 @@ func (h *handler) file(w http.ResponseWriter, r *http.Request, p resources.Princ
 	e := h.s.StreamFileRange(r.Context(), p, r.PathValue("id"), r.URL.Query().Get("file_version_id"), func(meta resources.File) (io.Writer, *resources.ByteRange) {
 		etag := "\"" + meta.SHA256 + "\""
 		if etagMatches(r.Header.Get("If-None-Match"), meta.SHA256) {
+			w.Header().Set("Cache-Control", "private, no-cache")
 			w.Header().Set("ETag", etag)
 			w.Header().Set("Accept-Ranges", "bytes")
 			if inline {

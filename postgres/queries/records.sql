@@ -101,6 +101,21 @@ WHERE school_id = $1 AND course_id = $2
 ORDER BY id COLLATE "C"
 LIMIT $3;
 
+-- name: GetCategoriesRevision :one
+SELECT
+ count(*)::bigint AS count,
+ COALESCE(sum(COALESCE((data->>'revision')::bigint, 0)), 0)::bigint AS revision_sum,
+ COALESCE(bit_xor(hashtextextended(id || ':' || COALESCE(data->>'revision', '0') || ':' || COALESCE(data->>'enabled', 'false'), 0)), 0)::bigint AS digest
+FROM resources.categories;
+
+-- name: GetDirectoriesRevision :one
+SELECT
+ count(*)::bigint AS count,
+ COALESCE(sum(COALESCE((data->>'revision')::bigint, 0)), 0)::bigint AS revision_sum,
+ COALESCE(bit_xor(hashtextextended(id || ':' || COALESCE(data->>'revision', '0') || ':' || COALESCE(data->>'enabled', 'false') || ':' || parent_id, 0)), 0)::bigint AS digest
+FROM resources.directories
+WHERE school_id = $1 AND course_id = $2;
+
 -- name: GetPackage :one
 SELECT data FROM resources.packages WHERE id = $1;
 
