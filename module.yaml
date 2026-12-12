@@ -116,6 +116,7 @@ scenario_tests:
     - integration_test.go#TestDeniedInputsDoNotReachDependencies
     - idempotency_guards_test.go#TestIdempotencyGuardsConcurrentRequestPinningAndConfigValidation
   RES-06:
+    - linked_targets_test.go#TestVisibleLinkedTargetsBatchesAndRechecksEntitlements
     - integration_test.go#TestDirectoryPackagesOmitUnauthorizedAndRecheckRights
   RES-28:
     - review_policy_test.go#TestSensitiveResourceSubmissionLeavesExistingDraftsAndReviewQueueUnchanged
@@ -223,4 +224,5 @@ scenario_tests:
   SQL-SAFETY-01:
     - postgres/standards_test.go#TestSQLSafetySquirrelBrowseAndCountsInjectionResistance
   CACHE-L3-ETAG-01:
+    - cache_etag_test.go#TestResourceReadsRevalidatePublishedContentAndRejectStaleAccess
     - cache_etag_test.go#TestCacheL3AndConditionalETagSingleMarshal

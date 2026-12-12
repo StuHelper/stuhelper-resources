@@ -17,7 +17,10 @@ func TestManagedTermsRotationPinsReceiptAndRejectsStaleOriginal(t *testing.T) {
 	h := newFixture(t)
 	current := managedTerms("managed-v1", "a")
 	useManagedTerms(t, h, func(context.Context) (r.Terms, error) { return current, nil })
-	assertTermsCapabilities(t, h, current)
+	tag := assertTermsCapabilities(t, h, current, "")
+	if hit := termsCapabilities(t, h, tag); hit.Code != http.StatusNotModified || hit.Body.Len() != 0 || hit.Header().Get("ETag") != tag {
+		t.Fatalf("unchanged capabilities: %d %v", hit.Code, hit.Header())
+	}
 
 	original := metadata("public")
 	original.Origin = r.Origin{Kind: "original", Consent: &r.Consent{Accepted: true, Version: current.Version, Digest: current.Digest}}
@@ -32,7 +35,7 @@ func TestManagedTermsRotationPinsReceiptAndRejectsStaleOriginal(t *testing.T) {
 
 	// The same process observes the new effective release without reconfiguration.
 	current = managedTerms("managed-v2", "b")
-	assertTermsCapabilities(t, h, current)
+	assertTermsCapabilities(t, h, current, tag)
 	wrongDigest := original
 	wrongDigest.Origin.Consent = &r.Consent{Accepted: true, Version: current.Version, Digest: oldReceipt.Digest}
 	if _, err := h.s.CreateDraft(h.ctx, uploader, "wrong-digest", r.DraftWrite{Metadata: wrongDigest}); !errors.Is(err, r.ErrInput) {
@@ -82,7 +85,7 @@ func TestManagedTermsOutagePreservesReplaysAndReposts(t *testing.T) {
 	published := h.publish(t, createAttachedDraft(t, h, "published-managed", original))
 
 	sourceErr = errors.New("legal source unavailable")
-	rec := termsCapabilities(t, h)
+	rec := termsCapabilities(t, h, "*")
 	var problem struct{ Code string }
 	must(t, json.Unmarshal(rec.Body.Bytes(), &problem))
 	if rec.Code != http.StatusServiceUnavailable || problem.Code != r.ErrUnavailable.Error() {
@@ -132,23 +135,28 @@ func useManagedTerms(t *testing.T, h *fixture, source r.TermsSource) {
 	h.s = service
 }
 
-func termsCapabilities(t *testing.T, h *fixture) *httptest.ResponseRecorder {
+func termsCapabilities(t *testing.T, h *fixture, tag string) *httptest.ResponseRecorder {
 	t.Helper()
 	handler, err := httpapi.New(h.s, authenticator{})
 	must(t, err)
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/resources/capabilities", nil)
 	req.Header.Set("Authorization", "Bearer owner")
+	if tag != "" {
+		req.Header.Set("If-None-Match", tag)
+	}
 	rec := httptest.NewRecorder()
 	contractValidatingHandler(t, handler).ServeHTTP(rec, req)
 	return rec
 }
 
-func assertTermsCapabilities(t *testing.T, h *fixture, expected r.Terms) {
+func assertTermsCapabilities(t *testing.T, h *fixture, expected r.Terms, previous string) string {
 	t.Helper()
-	rec := termsCapabilities(t, h)
+	rec := termsCapabilities(t, h, previous)
+	tag := rec.Header().Get("ETag")
 	var result r.Capabilities
 	must(t, json.Unmarshal(rec.Body.Bytes(), &result))
-	if rec.Code != http.StatusOK || result.Terms != expected || rec.Header().Get("Cache-Control") != "no-store" {
+	if rec.Code != http.StatusOK || result.Terms != expected || rec.Header().Get("Cache-Control") != "private, no-cache" || tag == "" || tag == previous {
 		t.Fatalf("unexpected license capabilities: %d %+v", rec.Code, result.Terms)
 	}
+	return tag
 }

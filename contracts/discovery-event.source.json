@@ -3,6 +3,10 @@
   "interface": "discovery.v1",
   "repository": "https://github.com/StuHelper/stuhelper-services",
   "source_commit": "27fef1d9e7cd80e44b5441b0ed9d0129e2ae7c1c",
-  "path": "search/contracts/discovery-event.schema.json",
-  "sha256": "1f4af4d900617bd725dec17413f3292cc2c1dbdd7a19c8455592e63dbe027757"
+  "files": {
+    "search/contracts/discovery-event.schema.json": "contracts/discovery-event.schema.json"
+  },
+  "sha256": {
+    "contracts/discovery-event.schema.json": "1f4af4d900617bd725dec17413f3292cc2c1dbdd7a19c8455592e63dbe027757"
+  }
 }

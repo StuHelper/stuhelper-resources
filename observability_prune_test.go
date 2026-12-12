@@ -2,6 +2,7 @@ package resources_test
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
@@ -60,8 +61,10 @@ func TestRequestIDCorrelationOperationalReadinessStatsAndBoundedPruning(t *testi
 		handler.ServeHTTP(wBad, reqBad)
 		var badPayload map[string]any
 		must(t, json.Unmarshal(wBad.Body.Bytes(), &badPayload))
-		if wBad.Header().Get("X-Request-ID") != "" || badPayload["request_id"] != nil {
-			t.Fatalf("unsafe X-Request-ID echoed for %q: hdr=%q body=%v", bad, wBad.Header().Get("X-Request-ID"), badPayload)
+		id := wBad.Header().Get("X-Request-ID")
+		decoded, decodeErr := hex.DecodeString(id)
+		if decodeErr != nil || len(decoded) != 16 || id == bad || badPayload["request_id"] != id {
+			t.Fatalf("expected a new server request ID for %q: hdr=%q body=%v", bad, wBad.Header().Get("X-Request-ID"), badPayload)
 		}
 	}
 
