@@ -351,6 +351,11 @@ func TestExistingRightsPreventPurchaseWhileDownloadEligibilityIsSuspended(t *tes
 
 func TestOwnEntitledResourceListRetainsUnlistedPurchasesAndHonorsRevocation(t *testing.T) {
 	h := newFixture(t)
+	for _, filter := range []r.Filter{{Limit: 10, State: "blocked"}, {Limit: 10, ProposalState: "draft"}, {Limit: 10, FailedOnly: true}} {
+		if _, err := h.s.ListEntitled(h.ctx, reader, filter); !errors.Is(err, r.ErrInput) {
+			t.Errorf("unsupported personal filter: %v", err)
+		}
+	}
 	handler, err := httpapi.New(h.s, authenticator{})
 	must(t, err)
 	server := httptest.NewServer(handler)

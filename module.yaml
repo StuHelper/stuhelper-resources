@@ -116,6 +116,7 @@ scenario_tests:
     - integration_test.go#TestDeniedInputsDoNotReachDependencies
     - idempotency_guards_test.go#TestIdempotencyGuardsConcurrentRequestPinningAndConfigValidation
   RES-06:
+    - linked_targets_test.go#TestVisibleLinkedTargetsBatchesAndRechecksEntitlements
     - integration_test.go#TestDirectoryPackagesOmitUnauthorizedAndRecheckRights
   RES-28:
     - review_policy_test.go#TestSensitiveResourceSubmissionLeavesExistingDraftsAndReviewQueueUnchanged
@@ -167,6 +168,7 @@ scenario_tests:
     - file_access_test.go#TestPreviewAndDownloadETagConditionalAndByteRangeDelivery
   RES-15:
     - closure_test.go#TestClosedUploaderKeepsFilesAndCopyrightWithoutPublicAccountLink
+    - closure_test.go#TestClosureRemovesOriginalAuthorButKeepsLicense
   RES-16:
     - integration_test.go#TestListReusesRequestAuthorizationButRechecksNextRequest
     - performance_test.go#TestBatchQueriesRequestAuthReuseAndVersionIndexes
@@ -202,6 +204,7 @@ scenario_tests:
     - entitlements_test.go#TestConcurrentBillingDeliveryAndEventSchemas
     - entitlements_test.go#TestEntitlementRejectedAtomicInboxAndValidation
   RES-22:
+    - admin_ops_test.go#TestDraftAndCourseRevisionFollowSchoolParent
     - admin_ops_test.go#TestManagedResourceStateFailedJobFiltersCoverageListAndCourseDirectoryTree
   RES-19:
     - entitlements_test.go#TestOwnEntitledResourceListRetainsUnlistedPurchasesAndHonorsRevocation
@@ -221,4 +224,5 @@ scenario_tests:
   SQL-SAFETY-01:
     - postgres/standards_test.go#TestSQLSafetySquirrelBrowseAndCountsInjectionResistance
   CACHE-L3-ETAG-01:
+    - cache_etag_test.go#TestResourceReadsRevalidatePublishedContentAndRejectStaleAccess
     - cache_etag_test.go#TestCacheL3AndConditionalETagSingleMarshal

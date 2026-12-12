@@ -37,7 +37,10 @@ SELECT data FROM resources.records WHERE id = $1;
 INSERT INTO resources.records (id, owner_key, school_id, state, active_id, proposal_id, data, query_changed_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, clock_timestamp())
 ON CONFLICT (id) DO UPDATE
-SET state = excluded.state, active_id = excluded.active_id, proposal_id = excluded.proposal_id, data = excluded.data, query_changed_at = clock_timestamp();
+SET state = excluded.state, active_id = excluded.active_id, proposal_id = excluded.proposal_id,
+ data = CASE WHEN records.data ? 'closed_uploader'
+   THEN excluded.data || jsonb_build_object('closed_uploader', records.data->'closed_uploader')
+   ELSE excluded.data END, query_changed_at = clock_timestamp();
 
 -- name: GetVersion :one
 SELECT data FROM resources.versions WHERE id = $1;
@@ -114,7 +117,7 @@ SELECT
  COALESCE(sum(COALESCE((data->>'revision')::bigint, 0)), 0)::bigint AS revision_sum,
  COALESCE(bit_xor(hashtextextended(id || ':' || COALESCE(data->>'revision', '0') || ':' || COALESCE(data->>'enabled', 'false') || ':' || parent_id, 0)), 0)::bigint AS digest
 FROM resources.directories
-WHERE school_id = $1 AND course_id = $2;
+WHERE school_id = $1 AND (course_id = $2 OR course_id = '');
 
 -- name: GetPackage :one
 SELECT data FROM resources.packages WHERE id = $1;

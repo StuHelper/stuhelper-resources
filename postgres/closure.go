@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"github.com/StuHelper/stuhelper-platform/account"
 	r "github.com/StuHelper/stuhelper-resources"
 	"github.com/StuHelper/stuhelper-resources/postgres/internal/db"
 )
@@ -22,7 +23,10 @@ func (t *transaction) CloseOwner(p r.Principal, id string) error {
 	if saved != id {
 		return r.ErrConflict
 	}
-	return nil
+	if err := t.q.CloseUploader(t.ctx, db.CloseUploaderParams{OwnerKey: p.Key(), Label: account.ClosedNickname(id)}); err != nil {
+		return safe(err)
+	}
+	return safe(t.q.ClearOriginalAttribution(t.ctx, p.Key()))
 }
 
 func (t *transaction) OwnerClosed(p r.Principal) (bool, error) {

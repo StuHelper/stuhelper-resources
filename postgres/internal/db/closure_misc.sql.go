@@ -86,6 +86,36 @@ func (q *Queries) CheckTablePrivileges(ctx context.Context, dollar_1 string) (Ch
 	return i, err
 }
 
+const clearOriginalAttribution = `-- name: ClearOriginalAttribution :exec
+UPDATE resources.versions v
+SET data = v.data #- '{Version,metadata,origin,author}' #- '{Version,metadata,origin,source}'
+FROM resources.records r
+WHERE r.owner_key=$1 AND r.id=v.resource_id
+ AND v.data #>> '{Version,metadata,origin,kind}'='original'
+ AND (v.data #> '{Version,metadata,origin}') ?| ARRAY['source','author']
+`
+
+func (q *Queries) ClearOriginalAttribution(ctx context.Context, ownerKey string) error {
+	_, err := q.db.Exec(ctx, clearOriginalAttribution, ownerKey)
+	return err
+}
+
+const closeUploader = `-- name: CloseUploader :exec
+UPDATE resources.records
+SET data = jsonb_set(data, '{closed_uploader}', to_jsonb($1::text)), query_changed_at=clock_timestamp()
+WHERE owner_key=$2 AND NOT (data ? 'closed_uploader')
+`
+
+type CloseUploaderParams struct {
+	Label    string
+	OwnerKey string
+}
+
+func (q *Queries) CloseUploader(ctx context.Context, arg CloseUploaderParams) error {
+	_, err := q.db.Exec(ctx, closeUploader, arg.Label, arg.OwnerKey)
+	return err
+}
+
 const closedOwnerExists = `-- name: ClosedOwnerExists :one
 SELECT EXISTS(SELECT 1 FROM resources.closed_owners WHERE owner_key = $1)::boolean AS closed
 `

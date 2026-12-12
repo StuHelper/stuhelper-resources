@@ -296,7 +296,7 @@ func (s *Service) evaluatePreloadedRecord(ctx context.Context, p Principal, r Re
 			return out, ErrNotFound
 		}
 	}
-	out = Resource{ID: r.ID, Revision: r.Revision, State: r.State, Owned: r.Owner == p}
+	out = Resource{ID: r.ID, Revision: r.Revision, State: r.State, ClosedUploader: r.ClosedUploader, Owned: r.Owner == p}
 	if activeV != nil {
 		out.Current = publishedVersionView(activeV.Version)
 	}
@@ -309,8 +309,8 @@ func (s *Service) evaluatePreloadedRecord(ctx context.Context, p Principal, r Re
 		}
 	}
 	needJob := isManager && (detail || out.Proposal != nil && (out.Proposal.State == "pending" || out.Proposal.State == "preparing"))
-	if closedOwners != nil && closedOwners[r.Owner.Key()] {
-		clearInstructor(&out)
+	if r.ClosedUploader != "" || closedOwners != nil && closedOwners[r.Owner.Key()] {
+		clearClosedAttribution(&out)
 	}
 	if (hasInstructor(&out) && closedOwners == nil) || needJob {
 		if err := s.repo.Transaction(ctx, func(tx Transaction) error {

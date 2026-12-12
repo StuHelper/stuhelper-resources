@@ -51,10 +51,15 @@ func TestPreviewAndDownloadShareCurrentRightsAndExactMissingConditions(t *testin
 		for _, action := range []string{"download", "preview"} {
 			w := call(action, "Bearer reader", wantStatus)
 			var result struct {
+				Status      int
+				RequestID   string   `json:"request_id"`
 				Missing     []string `json:"missing_conditions"`
 				Unavailable []string `json:"unavailable_conditions"`
 			}
 			must(t, json.Unmarshal(w.Body.Bytes(), &result))
+			if result.Status != wantStatus || result.RequestID == "" || result.RequestID != w.Header().Get("X-Request-ID") || w.Header().Get("Content-Type") != "application/problem+json" || w.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("access problem %d %v %s", w.Code, w.Header(), w.Body)
+			}
 			if !slices.Equal(missing, result.Missing) || !slices.Equal(unavailable, result.Unavailable) {
 				t.Fatal("wrong missing condition", w.Body.String())
 			}
@@ -156,6 +161,15 @@ func TestPreviewAndDownloadETagConditionalAndByteRangeDelivery(t *testing.T) {
 			t.Fatalf("304 mismatch for %s: status=%d body=%q headers=%v", inm, resp304.StatusCode, body304, resp304.Header)
 		}
 	}
+	multi := httptest.NewRequest("GET", "/api/v1/resources/items/"+item.ID+"/preview", nil)
+	multi.Header.Set("Authorization", "Bearer reader")
+	multi.Header.Add("If-None-Match", `"unrelated"`)
+	multi.Header.Add("If-None-Match", wantETag)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, multi)
+	if rec.Code != 304 || rec.Body.Len() != 0 {
+		t.Fatalf("multiple validator lines: %d %v", rec.Code, rec.Header())
+	}
 	if h.files.downloads != downloadsBefore {
 		t.Fatal("304 response read file bytes")
 	}
@@ -222,7 +236,15 @@ func TestPreviewAndDownloadETagConditionalAndByteRangeDelivery(t *testing.T) {
 
 	// Unsatisfiable / invalid Range returns 416 with Content-Range: bytes */60.
 	for _, bad := range []string{"bytes=60-70", "bytes=20-10", "bytes=-0", "bytes=invalid"} {
-		resp416, _ := doDirect(map[string]string{"Range": bad})
+		resp416, body := doDirect(map[string]string{"Range": bad})
+		var problem struct {
+			Status int
+			Code   string
+		}
+		must(t, json.Unmarshal([]byte(body), &problem))
+		if resp416.Header.Get("Cache-Control") != "no-store" || resp416.Header.Get("Content-Type") != "application/problem+json" || resp416.Header.Get("Accept-Ranges") != "bytes" || problem.Status != 416 || problem.Code != r.ErrInput.Error() {
+			t.Fatalf("range problem %v %s", resp416.Header, body)
+		}
 		if resp416.StatusCode != 416 || resp416.Header.Get("Content-Range") != "bytes */60" {
 			t.Fatalf("bad range %s: status=%d cr=%q", bad, resp416.StatusCode, resp416.Header.Get("Content-Range"))
 		}

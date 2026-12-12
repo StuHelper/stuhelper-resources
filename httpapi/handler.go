@@ -5,7 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
 	"github.com/StuHelper/stuhelper-platform/transport"
 	resources "github.com/StuHelper/stuhelper-resources"
 	"github.com/StuHelper/stuhelper-resources/contracts"
@@ -13,16 +21,6 @@ import (
 	"github.com/getkin/kin-openapi/openapi3filter"
 	"github.com/getkin/kin-openapi/routers"
 	"github.com/getkin/kin-openapi/routers/legacy"
-	"io"
-	"mime"
-	"net/http"
-	"slices"
-	"strconv"
-	"strings"
-	"sync"
-	"time"
-	"unicode"
-	"unicode/utf8"
 )
 
 type Authenticator interface {
@@ -330,21 +328,6 @@ func (h *handler) mountStream(m *http.ServeMux, path string, run endpoint) {
 	h.mountWithMode(m, path, true, run)
 }
 
-// Streaming preflight has a fixed deadline. Once bytes start flowing, each
-// socket write gets its own idle deadline and the service monitors upstream progress.
-type streamResponseWriter struct {
-	http.ResponseWriter
-	onWrite func()
-}
-
-func (w *streamResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
-func (w *streamResponseWriter) Write(p []byte) (int, error) {
-	if w.onWrite != nil {
-		w.onWrite()
-	}
-	return w.ResponseWriter.Write(p)
-}
-
 func (h *handler) mountWithMode(m *http.ServeMux, path string, streaming bool, run endpoint) {
 	m.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -435,9 +418,9 @@ func (h *handler) mountWithMode(m *http.ServeMux, path string, streaming bool, r
 		p, e := h.auth.Authenticate(r)
 		if e != nil || !p.Valid() {
 			if errors.Is(e, resources.ErrUnavailable) {
-				failure(w, reqID, e)
+				failure(w, r, e)
 			} else {
-				failure(w, reqID, resources.ErrUnauthenticated)
+				failure(w, r, resources.ErrUnauthenticated)
 			}
 			return
 		}
@@ -449,18 +432,18 @@ func (h *handler) mountWithMode(m *http.ServeMux, path string, streaming bool, r
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, bodyLimit)
 		if len(r.Header.Values("Idempotency-Key")) > 1 {
-			failure(w, reqID, resources.ErrInput)
+			failure(w, r, resources.ErrInput)
 			return
 		}
 		for _, values := range r.URL.Query() {
 			if len(values) != 1 {
-				failure(w, reqID, resources.ErrInput)
+				failure(w, r, resources.ErrInput)
 				return
 			}
 		}
 		route, params, err := h.contract.FindRoute(r)
 		if err != nil {
-			failure(w, reqID, resources.ErrInput)
+			failure(w, r, resources.ErrInput)
 			return
 		}
 		// Check absence here, including chunked requests. The validator's
@@ -469,81 +452,34 @@ func (h *handler) mountWithMode(m *http.ServeMux, path string, streaming bool, r
 		if route.Operation.RequestBody == nil {
 			body, err := io.ReadAll(io.LimitReader(r.Body, 1))
 			if err != nil || len(body) != 0 {
-				failure(w, reqID, resources.ErrInput)
+				failure(w, r, resources.ErrInput)
 				return
 			}
 		}
 		// Authentication already succeeded above. This validates the contract's
 		// required fields, nested shapes and limits against the same request body.
 		if err = openapi3filter.ValidateRequest(ctx, &openapi3filter.RequestValidationInput{Request: r, PathParams: params, Route: route, Options: &openapi3filter.Options{AuthenticationFunc: openapi3filter.NoopAuthenticationFunc, SkipSettingDefaults: true}}); err != nil {
-			failure(w, reqID, resources.ErrInput)
+			failure(w, r, resources.ErrInput)
 			return
 		}
 		var authScope string
 		r = r.WithContext(resources.WithAuthorizedScope(r.Context(), &authScope))
 		out, e := run(w, r, p)
 		if e != nil {
-			failure(w, reqID, e)
+			failure(w, r, e)
 			return
 		}
-		if out != nil {
-			if r.Header.Get("X-StuHelper-Resource-Files") != "1" && route.Operation.OperationID != "setResourceFiles" {
-				out = legacyFileView(out)
-			}
-			codes := []int{}
-			for code := range route.Operation.Responses.Map() {
-				n, e := strconv.Atoi(code)
-				if e == nil && n >= 200 && n < 300 {
-					codes = append(codes, n)
-				}
-			}
-			slices.Sort(codes)
-			status := 200
-			if len(codes) > 0 {
-				status = codes[0]
-			}
-			if status == http.StatusOK {
-				scopeVary := path + ":" + p.Key() + ":" + authScope + ":" + r.Header.Get("X-StuHelper-Resource-Files") + ":" + r.URL.Path + ":" + r.URL.RawQuery
-				if encoded, ok := out.(transport.EncodedPayload); ok {
-					w.Header().Add("Vary", "X-StuHelper-Resource-Files")
-					transport.RespondConditionalBytes(w, r, scopeVary, false, encoded)
-					return
-				}
-			}
-			writeJSON(w, status, out)
+		if out == nil {
+			return
 		}
+		if encoded, ok := out.(transport.EncodedPayload); ok {
+			scope := path + ":" + p.Key() + ":" + authScope + ":" + r.Header.Get("X-StuHelper-Resource-Files") + ":" + r.URL.Path + ":" + r.URL.RawQuery
+			w.Header().Add("Vary", "X-StuHelper-Resource-Files")
+			transport.RespondConditionalBytes(w, r, scope, false, encoded)
+			return
+		}
+		respond(w, r, route.Operation, out)
 	})
-}
-
-func legacyFileView(out any) any {
-	first := func(version *resources.Version) *resources.Version {
-		if version == nil || len(version.Files) == 0 {
-			return version
-		}
-		copy := *version
-		copy.Files = nil
-		return &copy
-	}
-	resource := func(item resources.Resource) resources.Resource {
-		item.Current = first(item.Current)
-		item.Proposal = first(item.Proposal)
-		return item
-	}
-	switch value := out.(type) {
-	case resources.Resource:
-		return resource(value)
-	case resources.Page:
-		value.Items = slices.Clone(value.Items)
-		for i, item := range value.Items {
-			value.Items[i] = resource(item)
-		}
-		return value
-	case resources.Capabilities:
-		value.MaxResourceFiles = 0
-		return value
-	default:
-		return out
-	}
 }
 
 func decode(r *http.Request, out any) error {
@@ -598,267 +534,4 @@ func filter(r *http.Request) (resources.Filter, error) {
 		}
 	}
 	return out, nil
-}
-func writeJSON(w http.ResponseWriter, status int, value any) {
-	w.Header().Del("Content-Disposition")
-	w.Header().Del("Content-Length")
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
-}
-func failure(w http.ResponseWriter, reqID string, e error) {
-	status, code := 503, resources.ErrUnavailable.Error()
-	for _, item := range []struct {
-		err    error
-		status int
-	}{{resources.ErrRateLimited, 429}, {resources.ErrInput, 400}, {resources.ErrSensitiveContent, 400}, {resources.ErrUnauthenticated, 401}, {resources.ErrDenied, 403}, {resources.ErrNotFound, 404}, {resources.ErrConflict, 409}, {resources.ErrReviewSuperseded, 409}, {resources.ErrCapacity, 413}} {
-		if errors.Is(e, item.err) {
-			status, code = item.status, item.err.Error()
-			break
-		}
-	}
-	payload := map[string]any{"code": code}
-	if reqID != "" {
-		payload["request_id"] = reqID
-	}
-	var detail *resources.AccessFailure
-	if errors.As(e, &detail) {
-		payload["access_reason"] = detail.Reason
-		if len(detail.Missing) > 0 {
-			payload["missing_conditions"] = detail.Missing
-		}
-		if len(detail.Unavailable) > 0 {
-			payload["unavailable_conditions"] = detail.Unavailable
-		}
-		if detail.RuleVersion != "" {
-			payload["rule_version"] = detail.RuleVersion
-		}
-	}
-	var retry interface{ RetryAfterSeconds() int }
-	if errors.As(e, &retry) && retry.RetryAfterSeconds() > 0 {
-		w.Header().Set("Retry-After", strconv.Itoa(retry.RetryAfterSeconds()))
-		payload["retry_after_seconds"] = retry.RetryAfterSeconds()
-	}
-	writeJSON(w, status, payload)
-}
-
-type stream struct {
-	w             http.ResponseWriter
-	kind, name    string
-	etag          string
-	contentRange  string
-	contentLength int64
-	bytes         int64
-	status        int
-	inline        bool
-	written       bool
-}
-
-func formatContentDisposition(disposition, name string) string {
-	cleaned := strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || r == '/' || r == '\\' {
-			return '_'
-		}
-		return r
-	}, name)
-	cleaned = strings.TrimSpace(cleaned)
-	if cleaned != "" && cleaned != "." && cleaned != ".." {
-		if formatted := mime.FormatMediaType(disposition, map[string]string{"filename": cleaned}); formatted != "" {
-			return formatted
-		}
-	}
-	return disposition
-}
-
-func (s *stream) Write(b []byte) (int, error) {
-	if !s.written {
-		s.w.Header().Set("Content-Type", s.kind)
-		disposition := "attachment"
-		if s.inline {
-			disposition = "inline"
-			s.w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
-		}
-		s.w.Header().Set("Content-Disposition", formatContentDisposition(disposition, s.name))
-		if s.etag != "" {
-			s.w.Header().Set("Cache-Control", "private, no-cache")
-			s.w.Header().Set("ETag", s.etag)
-			s.w.Header().Set("Accept-Ranges", "bytes")
-		}
-		if s.contentLength > 0 {
-			s.w.Header().Set("Content-Length", strconv.FormatInt(s.contentLength, 10))
-		}
-		if s.contentRange != "" {
-			s.w.Header().Set("Content-Range", s.contentRange)
-		}
-		if s.status != 0 && s.status != http.StatusOK {
-			s.w.WriteHeader(s.status)
-		}
-		s.written = true
-	}
-	n, err := s.w.Write(b)
-	s.bytes += int64(n)
-	return n, err
-}
-
-func etagMatches(headerVal, sha256 string) bool {
-	raw := strings.TrimSpace(headerVal)
-	if raw == "" {
-		return false
-	}
-	if raw == "*" {
-		return true
-	}
-	target := "\"" + sha256 + "\""
-	for _, part := range strings.Split(raw, ",") {
-		tag := strings.TrimSpace(part)
-		tag = strings.TrimPrefix(tag, "W/")
-		if tag == target {
-			return true
-		}
-	}
-	return false
-}
-
-func parseByteRange(rangeHeader, ifRange, etag string, size int64) (*resources.ByteRange, bool) {
-	if rangeHeader == "" {
-		return nil, true
-	}
-	if cond := strings.TrimSpace(ifRange); cond != "" && cond != etag {
-		return nil, true
-	}
-	if !strings.HasPrefix(rangeHeader, "bytes=") {
-		return nil, true
-	}
-	spec := strings.TrimSpace(strings.TrimPrefix(rangeHeader, "bytes="))
-	if spec == "" || size <= 0 {
-		return nil, false
-	}
-	if strings.Contains(spec, ",") {
-		return nil, true
-	}
-	startStr, endStr, ok := strings.Cut(spec, "-")
-	if !ok || startStr == "" && endStr == "" {
-		return nil, false
-	}
-	if startStr == "" {
-		if strings.HasPrefix(endStr, "+") || strings.HasPrefix(endStr, "-") {
-			return nil, false
-		}
-		suffix, err := strconv.ParseInt(endStr, 10, 64)
-		if err != nil || suffix <= 0 {
-			return nil, false
-		}
-		if suffix >= size {
-			return &resources.ByteRange{Offset: 0, Length: size}, true
-		} else {
-			return &resources.ByteRange{Offset: size - suffix, Length: suffix}, true
-		}
-	}
-	if strings.HasPrefix(startStr, "+") || strings.HasPrefix(startStr, "-") {
-		return nil, false
-	}
-	start, err := strconv.ParseInt(startStr, 10, 64)
-	if err != nil || start < 0 || start >= size {
-		return nil, false
-	}
-	if endStr == "" {
-		return &resources.ByteRange{Offset: start, Length: size - start}, true
-	}
-	if strings.HasPrefix(endStr, "+") || strings.HasPrefix(endStr, "-") {
-		return nil, false
-	}
-	end, err := strconv.ParseInt(endStr, 10, 64)
-	if err != nil || end < start {
-		return nil, false
-	}
-	if end >= size {
-		end = size - 1
-	}
-	return &resources.ByteRange{Offset: start, Length: end - start + 1}, true
-}
-
-func (h *handler) download(w http.ResponseWriter, r *http.Request, p resources.Principal) (any, error) {
-	return h.file(w, r, p, false)
-}
-func (h *handler) preview(w http.ResponseWriter, r *http.Request, p resources.Principal) (any, error) {
-	return h.file(w, r, p, true)
-}
-func (h *handler) file(w http.ResponseWriter, r *http.Request, p resources.Principal, inline bool) (any, error) {
-	var out *stream
-	e := h.s.StreamFileRange(r.Context(), p, r.PathValue("id"), r.URL.Query().Get("file_version_id"), func(meta resources.File) (io.Writer, *resources.ByteRange) {
-		etag := "\"" + meta.SHA256 + "\""
-		if etagMatches(r.Header.Get("If-None-Match"), meta.SHA256) {
-			w.Header().Set("Cache-Control", "private, no-cache")
-			w.Header().Set("ETag", etag)
-			w.Header().Set("Accept-Ranges", "bytes")
-			if inline {
-				w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
-			}
-			w.WriteHeader(http.StatusNotModified)
-			return nil, nil
-		}
-		br, satisfiable := parseByteRange(r.Header.Get("Range"), r.Header.Get("If-Range"), etag, meta.Size)
-		if !satisfiable {
-			w.Header().Del("ETag")
-			w.Header().Set("Content-Range", "bytes */"+strconv.FormatInt(meta.Size, 10))
-			w.Header().Set("Accept-Ranges", "bytes")
-			writeJSON(w, http.StatusRequestedRangeNotSatisfiable, map[string]any{"code": resources.ErrInput.Error()})
-			return nil, nil
-		}
-		kind := "application/octet-stream"
-		if inline {
-			kind = meta.ContentType
-		}
-
-		out = &stream{w: w, kind: kind, name: meta.Filename, inline: inline, etag: etag, contentLength: meta.Size, status: http.StatusOK}
-		if br != nil {
-			out.status = http.StatusPartialContent
-			out.contentLength = br.Length
-			out.contentRange = fmt.Sprintf("bytes %d-%d/%d", br.Offset, br.Offset+br.Length-1, meta.Size)
-		}
-		return out, br
-	})
-	if out != nil {
-		if out.written && (e != nil || out.bytes != out.contentLength) {
-			panic(http.ErrAbortHandler)
-		}
-		if e == nil && out.bytes != out.contentLength {
-			return nil, resources.ErrUnavailable
-		}
-	}
-	return nil, e
-}
-func (h *handler) downloadPackage(w http.ResponseWriter, r *http.Request, p resources.Principal) (any, error) {
-	part, e := strconv.Atoi(r.PathValue("part"))
-	if e != nil {
-		return nil, resources.ErrInput
-	}
-	out := &stream{w: w, kind: "application/zip", name: "resources-part-" + strconv.Itoa(part) + ".zip"}
-	e = h.s.DownloadPackage(r.Context(), p, r.PathValue("id"), part, out)
-	if e != nil && out.written {
-		panic(http.ErrAbortHandler)
-	}
-	return nil, e
-}
-
-func (h *handler) reviewDownload(w http.ResponseWriter, req *http.Request, p resources.Principal) (any, error) {
-	query := req.URL.Query()
-	var writer *stream
-	e := h.s.StreamReviewFile(req.Context(), p, req.PathValue("version"), query.Get("file_version_id"), func(file resources.File) (io.Writer, error) {
-		writer = &stream{w: w, kind: "application/octet-stream", name: file.Filename}
-		if query.Get("preview") == "1" {
-			switch file.ContentType {
-			case "application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp":
-				writer.inline = true
-				writer.kind = file.ContentType
-			default:
-				return nil, resources.ErrInput
-			}
-		}
-		return writer, nil
-	})
-	if e != nil && writer != nil && writer.written {
-		panic(http.ErrAbortHandler)
-	}
-	return nil, e
 }

@@ -214,3 +214,30 @@ func TestManagedResourceStateFailedJobFiltersCoverageListAndCourseDirectoryTree(
 	})
 
 }
+
+func TestDraftAndCourseRevisionFollowSchoolParent(t *testing.T) {
+	h := newFixture(t)
+	write := r.DirectoryWrite{SchoolID: "school", Names: r.Names{"zh-CN": "shared"}, Enabled: true}
+	parent, e := h.s.PutDirectory(h.ctx, manager, "school-root", "school-parent", write)
+	must(t, e)
+	child, e := h.s.PutDirectory(h.ctx, manager, "child", "course-child", r.DirectoryWrite{SchoolID: "school", CourseID: "course", ParentID: parent.ID, Names: r.Names{"zh-CN": "child"}, Enabled: true})
+	must(t, e)
+	before, e := h.repo.DirectoriesRevision(h.ctx, "school", "course")
+	must(t, e)
+	meta := metadata("public")
+	meta.DirectoryID = child.ID
+	_, e = h.s.CreateDraft(h.ctx, uploader, "before-disable", r.DraftWrite{Metadata: meta})
+	must(t, e)
+	write.Enabled = false
+	write.Revision = parent.Revision
+	_, e = h.s.PutDirectory(h.ctx, manager, parent.ID, "disable-parent", write)
+	must(t, e)
+	after, e := h.repo.DirectoriesRevision(h.ctx, "school", "course")
+	must(t, e)
+	if before == after {
+		t.Error("missing ancestor revision")
+	}
+	if _, e = h.s.CreateDraft(h.ctx, uploader, "after-disable", r.DraftWrite{Metadata: meta}); !errors.Is(e, r.ErrInput) {
+		t.Errorf("disabled ancestor: got %v", e)
+	}
+}

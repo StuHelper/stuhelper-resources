@@ -90,7 +90,7 @@ func (s *Service) ListEntitled(ctx context.Context, p Principal, f Filter) (Page
 	if !p.Valid() {
 		return out, ErrUnauthenticated
 	}
-	if f.Limit < 1 || f.Limit > 100 || !optionalID(f.SchoolID) || !optionalID(f.CourseID) || !optionalID(f.CategoryID) || !optionalID(f.DirectoryID) || !text(f.Query, 200) {
+	if f.Limit < 1 || f.Limit > 100 || !optionalID(f.SchoolID) || !optionalID(f.CourseID) || !optionalID(f.CategoryID) || !optionalID(f.DirectoryID) || !text(f.Query, 200) || validBrowseFilters(f) != nil || validAdminFilters(f, false) != nil {
 		return out, ErrInput
 	}
 	f.OwnerKey = ""

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"github.com/StuHelper/stuhelper-platform/account"
 	r "github.com/StuHelper/stuhelper-resources"
 	"reflect"
 	"testing"
@@ -25,6 +26,10 @@ func TestClosedUploaderKeepsFilesAndCopyrightWithoutPublicAccountLink(t *testing
 	must(t, h.s.AnonymizeOwner(h.ctx, uploader, id))
 	after, e := h.s.Get(h.ctx, reader, item.ID)
 	must(t, e)
+	if after.ClosedUploader != account.ClosedNickname(id) || before.ClosedUploader != "" {
+		t.Fatal("missing closed uploader label")
+	}
+	after.ClosedUploader = ""
 	if !reflect.DeepEqual(before, after) {
 		t.Fatal("public metadata changed", before, after)
 	}
@@ -76,5 +81,19 @@ func TestClosedUploaderKeepsFilesAndCopyrightWithoutPublicAccountLink(t *testing
 	}
 	if e = h.s.AnonymizeOwner(h.ctx, uploader, "22222222-2222-4222-8222-222222222222"); !errors.Is(e, r.ErrConflict) {
 		t.Fatal(e)
+	}
+}
+
+func TestClosureRemovesOriginalAuthorButKeepsLicense(t *testing.T) {
+	h := newFixture(t)
+	m := metadata("public")
+	m.Origin = r.Origin{Kind: "original", Author: "Legacy byline", Consent: &r.Consent{Accepted: true, Version: h.cfg.Terms.Version, Digest: h.cfg.Terms.Digest}}
+	original := h.publish(t, createAttachedDraft(t, h, "legacy-byline", m))
+	const id = "11111111-1111-4111-8111-111111111111"
+	must(t, h.s.AnonymizeOwner(h.ctx, uploader, id))
+	item, err := h.s.Get(h.ctx, reader, original.ID)
+	must(t, err)
+	if item.Current == nil || item.Current.Metadata.Origin.Author != "" || item.ClosedUploader != account.ClosedNickname(id) || !reflect.DeepEqual(original.Current.Metadata.Origin.Consent, item.Current.Metadata.Origin.Consent) {
+		t.Fatal("original attribution after closure", item.Current)
 	}
 }
