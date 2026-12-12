@@ -149,6 +149,13 @@ func validateDirectory(tx Transaction, m Metadata) error {
 	if !d.Enabled || d.SchoolID != m.Associations.SchoolID || d.CourseID != "" && d.CourseID != m.Associations.CourseID {
 		return ErrInput
 	}
+	enabled, err := directoryChainEnabled(tx, d.ParentID)
+	if err != nil {
+		return err
+	}
+	if !enabled {
+		return ErrInput
+	}
 	return nil
 }
 func (s *Service) CreateDraft(ctx context.Context, p Principal, key string, in DraftWrite) (Resource, error) {

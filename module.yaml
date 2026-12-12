@@ -202,6 +202,7 @@ scenario_tests:
     - entitlements_test.go#TestConcurrentBillingDeliveryAndEventSchemas
     - entitlements_test.go#TestEntitlementRejectedAtomicInboxAndValidation
   RES-22:
+    - admin_ops_test.go#TestDraftAndCourseRevisionFollowSchoolParent
     - admin_ops_test.go#TestManagedResourceStateFailedJobFiltersCoverageListAndCourseDirectoryTree
   RES-19:
     - entitlements_test.go#TestOwnEntitledResourceListRetainsUnlistedPurchasesAndHonorsRevocation
