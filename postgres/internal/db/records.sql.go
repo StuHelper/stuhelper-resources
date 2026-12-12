@@ -875,7 +875,10 @@ const upsertRecord = `-- name: UpsertRecord :exec
 INSERT INTO resources.records (id, owner_key, school_id, state, active_id, proposal_id, data, query_changed_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, clock_timestamp())
 ON CONFLICT (id) DO UPDATE
-SET state = excluded.state, active_id = excluded.active_id, proposal_id = excluded.proposal_id, data = excluded.data, query_changed_at = clock_timestamp()
+SET state = excluded.state, active_id = excluded.active_id, proposal_id = excluded.proposal_id,
+ data = CASE WHEN records.data ? 'closed_uploader'
+   THEN excluded.data || jsonb_build_object('closed_uploader', records.data->'closed_uploader')
+   ELSE excluded.data END, query_changed_at = clock_timestamp()
 `
 
 type UpsertRecordParams struct {

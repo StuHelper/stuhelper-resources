@@ -6841,6 +6841,11 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "closed_uploader": {
+            "type": "string",
+            "description": "上传账号注销后保留的系统展示名，不表示作品作者。",
+            "maxLength": 20
+          },
           "id": {
             "type": "string",
             "maxLength": 128

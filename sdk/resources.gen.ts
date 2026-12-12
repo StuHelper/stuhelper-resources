@@ -947,6 +947,8 @@ export interface components {
             submitted_at?: string;
         };
         Resource: {
+            /** @description 上传账号注销后保留的系统展示名，不表示作品作者。 */
+            closed_uploader?: string;
             id: string;
             /** Format: int64 */
             revision: number;

@@ -91,3 +91,16 @@ LIMIT 1;
 -- name: InsertUploadPurpose :exec
 INSERT INTO resources.upload_purpose_revisions (school_id, access, revision, data)
 VALUES ($1, $2, $3, $4::jsonb);
+
+-- name: CloseUploader :exec
+UPDATE resources.records
+SET data = jsonb_set(data, '{closed_uploader}', to_jsonb(sqlc.arg(label)::text)), query_changed_at=clock_timestamp()
+WHERE owner_key=sqlc.arg(owner_key) AND NOT (data ? 'closed_uploader');
+
+-- name: ClearOriginalAttribution :exec
+UPDATE resources.versions v
+SET data = v.data #- '{Version,metadata,origin,author}' #- '{Version,metadata,origin,source}'
+FROM resources.records r
+WHERE r.owner_key=$1 AND r.id=v.resource_id
+ AND v.data #>> '{Version,metadata,origin,kind}'='original'
+ AND (v.data #> '{Version,metadata,origin}') ?| ARRAY['source','author'];

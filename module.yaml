@@ -167,6 +167,7 @@ scenario_tests:
     - file_access_test.go#TestPreviewAndDownloadETagConditionalAndByteRangeDelivery
   RES-15:
     - closure_test.go#TestClosedUploaderKeepsFilesAndCopyrightWithoutPublicAccountLink
+    - closure_test.go#TestClosureRemovesOriginalAuthorButKeepsLicense
   RES-16:
     - integration_test.go#TestListReusesRequestAuthorizationButRechecksNextRequest
     - performance_test.go#TestBatchQueriesRequestAuthReuseAndVersionIndexes

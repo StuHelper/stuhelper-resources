@@ -596,7 +596,7 @@ func publishedVersionView(v Version) *Version {
 }
 
 func ownerView(tx Transaction, r Record, p Principal) (Resource, error) {
-	out := Resource{ID: r.ID, Revision: r.Revision, State: r.State, Owned: r.Owner == p}
+	out := Resource{ID: r.ID, Revision: r.Revision, State: r.State, ClosedUploader: r.ClosedUploader, Owned: r.Owner == p}
 	if r.ActiveID == "" {
 		out.AccessReason = "not_published"
 	} else {
@@ -628,6 +628,16 @@ func hasInstructor(r *Resource) bool {
 	return false
 }
 
+func clearClosedAttribution(r *Resource) {
+	for _, v := range []*Version{r.Current, r.Proposal} {
+		if v != nil && v.Metadata.Origin.Kind == "original" {
+			v.Metadata.Origin.Author = ""
+			v.Metadata.Origin.Source = ""
+		}
+	}
+	clearInstructor(r)
+}
+
 func clearInstructor(r *Resource) {
 	for _, v := range []*Version{r.Current, r.Proposal} {
 		if v != nil {
@@ -638,6 +648,10 @@ func clearInstructor(r *Resource) {
 }
 
 func redactClosedInstructor(tx Transaction, owner Principal, r *Resource) error {
+	if r.ClosedUploader != "" {
+		clearClosedAttribution(r)
+		return nil
+	}
 	if !hasInstructor(r) {
 		return nil
 	}

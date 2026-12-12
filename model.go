@@ -197,16 +197,17 @@ type DuplicateResourceList struct {
 
 // Record and VersionRecord are private repository/port models, never HTTP DTOs.
 type Record struct {
-	BrowseAt    time.Time `json:"-"`
-	ID          string
-	Owner       Principal
-	SchoolID    string
-	Revision    int64
-	State       string
-	ActiveID    string
-	ProposalID  string
-	NextVersion int64
-	CreatedAt   time.Time
+	ClosedUploader string    `json:"closed_uploader,omitempty"`
+	BrowseAt       time.Time `json:"-"`
+	ID             string
+	Owner          Principal
+	SchoolID       string
+	Revision       int64
+	State          string
+	ActiveID       string
+	ProposalID     string
+	NextVersion    int64
+	CreatedAt      time.Time
 }
 type VersionRecord struct {
 	RestoreRevision         int64
@@ -224,6 +225,7 @@ type VersionRecord struct {
 	DecisionRetryGeneration int64  `json:",omitempty"`
 }
 type Resource struct {
+	ClosedUploader        string   `json:"closed_uploader,omitempty"`
 	AvailableMethods      []string `json:"available_methods,omitempty"`
 	UnlockReason          string   `json:"unlock_reason,omitempty"`
 	MissingConditions     []string `json:"missing_conditions,omitempty"`

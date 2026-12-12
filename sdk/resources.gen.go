@@ -1216,8 +1216,11 @@ type RequestReceiptState string
 // Resource defines model for Resource.
 type Resource struct {
 	// AccessReason allowed, not_published, requirements_missing, purchase_unavailable, resource_unavailable, permission_denied or service_unavailable. not_published means the resource has no published version to download. When a published version exists, eligibility reflects the caller's current download access, including on write responses. Owned metadata remains readable if file eligibility is unavailable. Use missing_conditions and unavailable_conditions rather than assuming that every failure requires a purchase.
-	AccessReason      string                       `json:"access_reason"`
-	AvailableMethods  *[]ResourceAvailableMethods  `json:"available_methods,omitempty"`
+	AccessReason     string                      `json:"access_reason"`
+	AvailableMethods *[]ResourceAvailableMethods `json:"available_methods,omitempty"`
+
+	// ClosedUploader 上传账号注销后保留的系统展示名，不表示作品作者。
+	ClosedUploader    *string                      `json:"closed_uploader,omitempty"`
 	Current           *Version                     `json:"current,omitempty"`
 	DownloadAllowed   bool                         `json:"download_allowed"`
 	Id                string                       `json:"id"`
